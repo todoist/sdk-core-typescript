@@ -1,0 +1,63 @@
+{
+    "name": "@todoist/sdk-core",
+    "version": "0.0.0-development",
+    "description": "Shared core for the Doist TypeScript SDKs",
+    "type": "module",
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "dev": "tsc -p tsconfig.build.json --watch",
+        "type-check": "tsc --noEmit && tsc --noEmit -p .agents/scripts",
+        "check": "oxlint src .agents/scripts && oxfmt --check",
+        "fix": "oxlint src .agents/scripts --fix && oxfmt",
+        "test": "vitest run --passWithNoTests",
+        "test:watch": "vitest",
+        "verify": "node .agents/scripts/verify.ts",
+        "review:worktree": "node .agents/scripts/review-worktree.ts",
+        "prepublishOnly": "npm run build && npm test",
+        "prepare": "lefthook install --reset-hooks-path"
+    },
+    "keywords": [
+        "sdk",
+        "doist",
+        "todoist"
+    ],
+    "author": "Doist",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/todoist/sdk-core-typescript.git"
+    },
+    "homepage": "https://github.com/todoist/sdk-core-typescript#readme",
+    "bugs": {
+        "url": "https://github.com/todoist/sdk-core-typescript/issues"
+    },
+    "publishConfig": {
+        "access": "public",
+        "provenance": true
+    },
+    "engines": {
+        "node": ">=24",
+        "npm": ">=11"
+    },
+    "files": [
+        "dist"
+    ],
+    "devDependencies": {
+        "@types/node": "25.9.12",
+        "conventional-changelog-conventionalcommits": "9.3.1",
+        "lefthook": "2.2.4",
+        "oxfmt": "0.80.0",
+        "oxlint": "1.95.0",
+        "semantic-release": "25.0.9",
+        "typescript": "7.0.2",
+        "vitest": "5.1.2"
+    }
+}
