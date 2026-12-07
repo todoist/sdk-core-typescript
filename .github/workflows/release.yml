@@ -96,8 +96,7 @@ jobs:
             # Projects that read the @todoist scope from GitHub Packages, where Doist's private
             # @todoist packages are, install this one from there too: npm reads a whole scope from
             # one registry, and the SDKs that depend on this package are installed that way. This
-            # publishes the tarball @semantic-release/npm packed for the release; with no tarball,
-            # nothing was released.
+            # publishes the tarball @semantic-release/npm packed for the release.
             - name: Publish to GitHub Packages
               env:
                   TARBALL_DIR: ${{ github.workspace }}/.tmp/release
@@ -107,6 +106,13 @@ jobs:
                   shopt -s nullglob
                   tarballs=("$TARBALL_DIR"/*.tgz)
                   if [ "${#tarballs[@]}" -eq 0 ]; then
+                      # semantic-release tags the commit it releases, so a tag with no tarball means
+                      # the tarball is missing, or this commit was released by an earlier run.
+                      if [ -n "$(git tag --list 'v*' --points-at HEAD)" ]; then
+                          echo "This commit was released, but there is no tarball in ${TARBALL_DIR}." >&2
+                          echo "Run the mirror-github-packages.yml workflow for its version." >&2
+                          exit 1
+                      fi
                       echo "Nothing was released."
                       exit 0
                   fi
