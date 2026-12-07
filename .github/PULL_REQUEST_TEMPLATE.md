@@ -68,7 +68,7 @@ changed method through it. Say which SDK. Don't list this repo's
 `npm run verify` or other checks its CI runs.
 
 End with a "Not verified:" line for anything you couldn't check, such as the
-other SDKs, a browser bundle, a real API call or the other Node version CI tests
+other SDKs, a browser bundle, a real API call or the other Node versions CI tests
 on. If manual testing doesn't apply, replace the steps with a brief reason, e.g.
 "Not applicable: this PR only changes tests; green CI is enough."
 

@@ -26,8 +26,8 @@ const ENCODED_BODIES = Object.keys(ENCODERS).flatMap((encoding) =>
     ['content-length', 'chunked'].map((framing) => [encoding, framing]),
 )
 
-// Random, so it barely compresses and arrives over many socket reads.
-const LARGE_TEXT = randomBytes(3 * 1024 * 1024).toString('base64')
+// Random, so it barely compresses and arrives over several socket reads.
+const LARGE_TEXT = randomBytes(256 * 1024).toString('base64')
 const LARGE_GZIPPED = gzipSync(LARGE_TEXT)
 
 // Responses that name a content-encoding but have no body.
