@@ -43,9 +43,9 @@ Compiled to ES2020, so browser bundles that don't transpile their dependencies c
 
 ## Public API surface (`package.json#exports`)
 
-| Subpath    | Provides                                                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------ |
-| `.` (root) | Errors, URL and query building, header merging, request ids, the fetch transport, timeouts and retries |
+| Subpath    | Provides                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| `.` (root) | Errors, URL and query building, key casing, header merging, request ids, the fetch transport, timeouts and retries |
 
 ## `src/` tree
 
@@ -55,6 +55,7 @@ src/
 ├─ errors.ts              # ApiRequestError, NetworkError, ArgumentError, ErrorFactory
 ├─ url.ts                 # joinUrl, buildPath, encodePathSegment
 ├─ query.ts               # serializeQuery, appendQuery (json / comma / repeat arrays)
+├─ case-conversion.ts     # camelCaseKeys, snakeCaseKeys (verbatim fields, identifier-keyed maps)
 ├─ headers.ts             # mergeHeaders, buildHeaders (token and request id win)
 ├─ request-id.ts          # HttpMethod, request-id policy, UUID v4 generator
 ├─ fetch.ts               # Fetch / FetchResponse types, fromCustomFetch, readResponseBody

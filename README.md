@@ -67,6 +67,33 @@ Set `name` in the constructor: minifiers rename classes, so the class name can't
 
 (Shown unencoded.) `appendQuery(url, params, { arrayFormat })` adds them to a URL that may already have a query string or a fragment, leaving the rest of the URL as it was.
 
+### Key casing
+
+For an API whose keys are snake_case, `snakeCaseKeys(value, options)` converts a request's camelCase keys to snake_case and `camelCaseKeys(value, options)` converts a response's back. Both walk plain objects and arrays only, so a `Date`, `Blob`, typed array or class instance is passed through as it is. A key containing any non-ASCII character, such as an emoji in a reactions map, is data rather than a field name and is never converted, and a key already in the target case is left alone.
+
+camelCase conversion uses [camelcase](https://github.com/sindresorhus/camelcase) with the host's locale turned off, so a Turkish browser still turns `parent_id` into `parentId` rather than `parentİd`. Keys with unusual shapes convert as follows:
+
+| API key    | camelCase  |
+| ---------- | ---------- |
+| `_private` | `_private` |
+| `FOO_BAR`  | `fooBar`   |
+| `Item_ID`  | `itemId`   |
+| `foo-bar`  | `fooBar`   |
+| `foo__bar` | `fooBar`   |
+
+The options name fields as the API spells them (snake_case), in both directions:
+
+- `verbatimKeys`: fields whose value crosses unconverted, at any depth (the field's own name is still converted). For values keyed by data, such as a map of IDs to positions.
+- `opaqueKeyMaps`: fields of the top-level object whose value is a map keyed by identifiers, such as a map of command UUIDs to results. The identifiers are kept as they are and each entry's value is still converted.
+
+```ts
+camelCaseKeys(
+    { temp_id_mapping: { 'temp-1': '6Jf8VQXx' }, sync_status: { 'temp-1': { error_code: 15 } } },
+    { opaqueKeyMaps: ['temp_id_mapping', 'sync_status'] },
+)
+// { tempIdMapping: { 'temp-1': '6Jf8VQXx' }, syncStatus: { 'temp-1': { errorCode: 15 } } }
+```
+
 ### Headers and request ids
 
 - `buildHeaders({ defaults, custom, authToken, requestId })` builds one request's headers. Custom headers override the defaults; `Authorization: Bearer <authToken>` and `X-Request-Id` override both, whatever the case of the custom header. `custom` is a record or a function, called once per call: build the headers once per request and reuse them for retries.

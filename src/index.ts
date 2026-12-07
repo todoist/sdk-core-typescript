@@ -7,6 +7,12 @@ export {
     type NetworkErrorInit,
 } from './errors.js'
 export {
+    camelCaseKeys,
+    snakeCaseKeys,
+    type FieldNames,
+    type KeyConversionOptions,
+} from './case-conversion.js'
+export {
     fromCustomFetch,
     readResponseBody,
     type CustomFetch,
