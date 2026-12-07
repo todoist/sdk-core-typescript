@@ -70,7 +70,9 @@ export function withRetry(fetch: Fetch, options: RetryOptions = {}): Fetch {
             try {
                 response = await fetch(url, init)
             } catch (error) {
-                if (signal?.aborted || !isTransportFailure(error)) throw error
+                // The caller's reason, even when the fetch rejected with an error of its own.
+                if (signal?.aborted) throw signal.reason
+                if (!isTransportFailure(error)) throw error
                 if (canRetry) {
                     await sleep(delay(attempt), signal)
                     continue
@@ -85,8 +87,7 @@ export function withRetry(fetch: Fetch, options: RetryOptions = {}): Fetch {
             if (!canRetry || !retryStatuses.includes(response.status)) return response
             const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'))
             if (retryAfterMs !== undefined && retryAfterMs > maxRetryAfterMs) return response
-            // Release the connection; the body of a response being retried is never read.
-            response.body?.cancel().catch(() => undefined)
+            discardBody(response)
             await sleep(retryAfterMs ?? delay(attempt), signal)
         }
     }
@@ -98,14 +99,18 @@ export function withRetry(fetch: Fetch, options: RetryOptions = {}): Fetch {
  * so this still recognises a request that got no response.
  */
 export function isNetworkError(error: unknown): boolean {
-    const seen = new Set<unknown>()
-    let current = error
-    while (current instanceof Error && !seen.has(current)) {
-        if (current instanceof NetworkError) return true
-        seen.add(current)
-        current = current.cause
-    }
-    return false
+    return (
+        error instanceof Error && withCauses(error).some((cause) => cause instanceof NetworkError)
+    )
+}
+
+/**
+ * Releases what a response being retried holds: its connection, and through a
+ * wrapper such as `withTimeout`, its timer. The body is never read.
+ */
+function discardBody(response: FetchResponse): void {
+    const discarding = response.body ? response.body.cancel() : response.text()
+    discarding.catch(() => undefined)
 }
 
 function toRetryStatuses(retryOnStatus: RetryOptions['retryOnStatus']): readonly number[] {
@@ -116,9 +121,18 @@ function toRetryStatuses(retryOnStatus: RetryOptions['retryOnStatus']): readonly
 
 function isRetryable(init: FetchInit, idempotencyHeader: string): boolean {
     if (isStream(init.body)) return false
-    const method = (init.method ?? 'GET').toUpperCase()
-    if (!WRITE_METHODS.includes(method)) return true
-    return new Headers(init.headers).has(idempotencyHeader)
+    if (!isWrite(init)) return true
+    // A no-cors request drops every header that isn't on the browser's safe
+    // list, the idempotency key included.
+    if (init.mode === 'no-cors') return false
+    const key = new Headers(init.headers).get(idempotencyHeader)
+    return key !== null && key.trim() !== ''
+}
+
+// A body without a method is treated as a write too, whatever the fetch makes of it.
+function isWrite(init: FetchInit): boolean {
+    if (init.method === undefined) return init.body !== undefined && init.body !== null
+    return WRITE_METHODS.includes(init.method.toUpperCase())
 }
 
 // A stream is read once, so a second attempt would send an empty body.
@@ -144,34 +158,39 @@ const NETWORK_ERROR_CODES = new Set([
     'UND_ERR_SOCKET',
 ])
 
+/**
+ * The `TypeError` messages `fetch` uses when no response arrived: undici's,
+ * Chrome's and Safari's. Firefox's mentions "network", which is checked for any
+ * error. A `TypeError` with any other message, such as an invalid URL, fails the
+ * same way on every attempt.
+ */
+const FETCH_FAILURE_MESSAGE = /fetch failed|failed to fetch|load failed/i
+
 function isTransportFailure(error: unknown): error is Error {
     if (!(error instanceof Error)) return false
     if (
-        error.name === 'TypeError' ||
+        (error.name === 'TypeError' && FETCH_FAILURE_MESSAGE.test(error.message)) ||
         error.name === 'TimeoutError' ||
         error.message.toLowerCase().includes('network')
     ) {
         return true
     }
-    return [error, ...causeChain(error)].some((cause) => {
+    return withCauses(error).some((cause) => {
         const code = (cause as { code?: unknown }).code
         return typeof code === 'string' && NETWORK_ERROR_CODES.has(code)
     })
 }
 
-/** Causes reported before the rest of the chain is dropped. */
-const CAUSE_CHAIN_LIMIT = 3
-
 /**
- * Walks an error's `cause` chain, stopping at {@link CAUSE_CHAIN_LIMIT} and on
- * a cycle. A failed connect can carry one error per address it tried; the first
- * is representative and the rest repeat the same failure.
+ * The error and the errors in its `cause` chain, stopping on a cycle. A failed
+ * connect can carry one error per address it tried (an `AggregateError`); the
+ * first is representative and the rest repeat the same failure.
  */
-function causeChain(error: Error): Error[] {
+function withCauses(error: Error): Error[] {
     const chain: Error[] = []
-    const seen = new Set<unknown>([error])
-    let current: unknown = error.cause
-    while (current instanceof Error && !seen.has(current) && chain.length < CAUSE_CHAIN_LIMIT) {
+    const seen = new Set<unknown>()
+    let current: unknown = error
+    while (current instanceof Error && !seen.has(current)) {
         seen.add(current)
         chain.push(current)
         const { errors } = current as { errors?: unknown }
@@ -181,16 +200,23 @@ function causeChain(error: Error): Error[] {
     return chain
 }
 
+/** Causes the message reports before the rest of the chain is dropped. */
+const REPORTED_CAUSE_LIMIT = 3
+
 /**
  * The message for a request that never got a response. `fetch` reports every
  * transport problem as the same `fetch failed` and puts the reason, such as
  * `ENOTFOUND` or a TLS failure, in `cause`, so the chain goes into the message.
  */
 function describeTransportFailure(error: Error, attempts: number): string {
-    const causes = causeChain(error).map((cause) => {
-        const code = (cause as { code?: unknown }).code
-        return typeof code === 'string' && code !== '' ? `${code}: ${cause.message}` : cause.message
-    })
+    const causes = withCauses(error)
+        .slice(1, REPORTED_CAUSE_LIMIT + 1)
+        .map((cause) => {
+            const code = (cause as { code?: unknown }).code
+            return typeof code === 'string' && code !== ''
+                ? `${code}: ${cause.message}`
+                : cause.message
+        })
     const detail = causes.length > 0 ? ` (${causes.join(' <- ')})` : ''
     const tries = attempts > 1 ? ` after ${attempts} attempts` : ''
     return `${error.message}${detail}${tries}`

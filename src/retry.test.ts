@@ -1,7 +1,7 @@
 import { ApiRequestError, NetworkError } from './errors.js'
 import type { Fetch, FetchInit, FetchResponse } from './fetch.js'
 import { isNetworkError, withRetry } from './retry.js'
-import { TimeoutError } from './timeout.js'
+import { TimeoutError, withTimeout } from './timeout.js'
 
 function response(status: number, headers: Record<string, string> = {}): FetchResponse {
     return {
@@ -209,6 +209,56 @@ describe('withRetry on a network failure', () => {
         })
     })
 
+    it('finds a connection code however deep in the cause chain, reporting only the first three causes', async () => {
+        const failure = new Error('request failed', {
+            cause: new Error('one', {
+                cause: new Error('two', {
+                    cause: new Error('three', {
+                        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+                    }),
+                }),
+            }),
+        })
+        const { fetch } = scriptedFetch(failure, failure)
+
+        const error = await settle(withRetry(fetch, { retries: 1 })(TASKS_URL)).catch(
+            (caught: unknown) => caught,
+        )
+
+        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(error).toMatchObject({
+            name: 'NetworkError',
+            message: 'request failed (one <- two <- three) after 2 attempts',
+        })
+    })
+
+    it.each([
+        'Failed to fetch',
+        'Load failed',
+        'NetworkError when attempting to fetch resource.',
+        'Network request failed',
+    ])('retries the browser failure "%s"', async (message) => {
+        const { fetch } = scriptedFetch(new TypeError(message), response(200))
+
+        await settle(withRetry(fetch)(TASKS_URL))
+
+        expect(fetch).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([
+        'Failed to parse URL from not a url',
+        'Request with GET/HEAD method cannot have body.',
+    ])(
+        'does not retry the request error "%s", which fails the same way every time',
+        async (message) => {
+            const failure = new TypeError(message)
+            const { fetch } = scriptedFetch(failure, response(200))
+
+            await expect(settle(withRetry(fetch)(TASKS_URL))).rejects.toBe(failure)
+            expect(fetch).toHaveBeenCalledTimes(1)
+        },
+    )
+
     it('rethrows an error that is not a network failure unchanged, without retrying', async () => {
         const failure = new Error('Unexpected response')
         const { fetch } = scriptedFetch(failure, response(200))
@@ -253,6 +303,41 @@ describe('withRetry on writes', () => {
         expect(fetch).toHaveBeenCalledTimes(2)
     })
 
+    it('treats a body without a method as a write', async () => {
+        const { fetch } = scriptedFetch(connectionReset(), response(201))
+
+        const error = await settle(withRetry(fetch)(TASKS_URL, { body: '{}' })).catch(
+            (caught: unknown) => caught,
+        )
+
+        expect(error).toMatchObject({ name: 'NetworkError', attempts: 1 })
+        expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not retry a POST whose idempotency key is empty', async () => {
+        const { fetch } = scriptedFetch(connectionReset(), response(201))
+
+        await settle(
+            withRetry(fetch)(TASKS_URL, { method: 'POST', headers: { 'X-Request-Id': ' ' } }),
+        ).catch(() => undefined)
+
+        expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not retry a no-cors POST, as the browser drops its idempotency key', async () => {
+        const { fetch } = scriptedFetch(connectionReset(), response(201))
+
+        await settle(
+            withRetry(fetch)(TASKS_URL, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'X-Request-Id': 'request-1' },
+            }),
+        ).catch(() => undefined)
+
+        expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
     it('reads the idempotency key from the idempotencyHeader option', async () => {
         const { fetch } = scriptedFetch(connectionReset(), response(201))
 
@@ -274,14 +359,23 @@ describe('withRetry on writes', () => {
         expect(fetch).toHaveBeenCalledTimes(2)
     })
 
-    it('never retries a streamed body', async () => {
+    it.each([
+        ['a ReadableStream', () => new ReadableStream()],
+        [
+            'an async iterable',
+            () =>
+                (async function* () {
+                    yield new Uint8Array([1])
+                })(),
+        ],
+    ])('never retries a body streamed from %s', async (_label, makeBody) => {
         const { fetch } = scriptedFetch(connectionReset(), response(201))
 
         const error = await settle(
             withRetry(fetch)(TASKS_URL, {
                 method: 'POST',
                 headers: { 'X-Request-Id': 'request-1' },
-                body: new ReadableStream(),
+                body: makeBody() as FetchInit['body'],
             }),
         ).catch((caught: unknown) => caught)
 
@@ -304,6 +398,19 @@ describe('withRetry when the caller aborts', () => {
             settle(withRetry(fetch)(TASKS_URL, { signal: controller.signal })),
         ).rejects.toBe(reason)
         expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it("rejects with the caller's reason when the fetch rejects with its own abort error", async () => {
+        const controller = new AbortController()
+        const reason = new Error('Cancelled by the user')
+        const fetch = vi.fn<Fetch>(async () => {
+            controller.abort(reason)
+            throw new DOMException('This operation was aborted', 'AbortError')
+        })
+
+        await expect(
+            settle(withRetry(fetch)(TASKS_URL, { signal: controller.signal })),
+        ).rejects.toBe(reason)
     })
 
     it("does not turn the caller's reason into a NetworkError on the last attempt", async () => {
@@ -428,6 +535,30 @@ describe('withRetry on a status', () => {
             await settle(withRetry(fetch, { retryOnStatus: true })(TASKS_URL, { method: 'POST' })),
         ).toBe(limited)
     })
+
+    it.each([
+        ['a body stream', true],
+        ['no body stream, as from a custom fetch', false],
+    ])(
+        'releases the timeout of each attempt it retries, for a response with %s',
+        async (_label, streamed) => {
+            const withBody = (status: number) => ({
+                ...response(status),
+                body: streamed ? new ReadableStream<Uint8Array>() : null,
+            })
+            const { fetch } = scriptedFetch(withBody(503), withBody(200))
+
+            const request = withRetry(withTimeout(fetch, 30_000), { retryOnStatus: true })(
+                TASKS_URL,
+            )
+            // Past the 50ms backoff only, well short of either attempt's timeout.
+            await vi.advanceTimersByTimeAsync(50)
+            const result = await request
+            await result.text()
+
+            expect(vi.getTimerCount()).toBe(0)
+        },
+    )
 
     it('cancels the body of a response it retries', async () => {
         const first = response(503)
