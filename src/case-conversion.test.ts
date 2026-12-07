@@ -58,10 +58,22 @@ describe('camelCaseKeys', () => {
     })
 
     it('keeps keys with non-ASCII characters as received', () => {
-        const input = { reactions: { '👍': [1], 'Ⓜ️': [2], '👍🏽': [3], café_id: 4 } }
+        const input = {
+            reactions: {
+                '\u{1F44D}': [1],
+                '\u24C2\uFE0F': [2],
+                '\u{1F44D}\u{1F3FD}': [3],
+                café_id: 4,
+            },
+        }
 
         expect(camelCaseKeys(input)).toEqual({
-            reactions: { '👍': [1], 'Ⓜ️': [2], '👍🏽': [3], café_id: 4 },
+            reactions: {
+                '\u{1F44D}': [1],
+                '\u24C2\uFE0F': [2],
+                '\u{1F44D}\u{1F3FD}': [3],
+                café_id: 4,
+            },
         })
     })
 
@@ -201,8 +213,10 @@ describe('snakeCaseKeys', () => {
     })
 
     it('keeps keys with non-ASCII characters as they are', () => {
-        expect(snakeCaseKeys({ reactions: { '👍': [1], 'Ⓜ️': [2], caféId: 3 } })).toEqual({
-            reactions: { '👍': [1], 'Ⓜ️': [2], caféId: 3 },
+        expect(
+            snakeCaseKeys({ reactions: { '\u{1F44D}': [1], '\u24C2\uFE0F': [2], caféId: 3 } }),
+        ).toEqual({
+            reactions: { '\u{1F44D}': [1], '\u24C2\uFE0F': [2], caféId: 3 },
         })
     })
 

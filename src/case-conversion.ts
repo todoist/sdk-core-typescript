@@ -45,8 +45,9 @@ export function snakeCaseKeys(value: unknown, options: KeyConversionOptions = {}
 
 // API field names are ASCII. A key with anything else in it is data, and
 // converting it would change it: camel-casing lowercases its first letter,
-// which turns `Ⓜ️` into `ⓜ️`, an emoji the API doesn't accept back.
-const NON_ASCII = /[\u0080-￿]/
+// which turns the circled M emoji (`\u24C2\uFE0F`) into a different one
+// (`\u24DC\uFE0F`) that the API doesn't accept back.
+const NON_ASCII = /[\u0080-\uFFFF]/
 
 function toCamelCase(key: string): string {
     if (NON_ASCII.test(key)) return key
