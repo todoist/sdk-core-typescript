@@ -36,6 +36,7 @@ let server: Server
 let baseUrl: string
 let lastUpload: { contentType: string | undefined; body: string } | undefined
 const serverSockets = new Set<Socket>()
+let acceptedConnections = 0
 
 function listen(target: Server): Promise<string> {
     return new Promise((resolve) => {
@@ -84,6 +85,7 @@ beforeAll(async () => {
         response.end(body)
     })
     server.on('connection', (socket) => {
+        acceptedConnections++
         serverSockets.add(socket)
         socket.on('close', () => serverSockets.delete(socket))
     })
@@ -144,14 +146,18 @@ describe('getDefaultFetch in Node', () => {
         await vi.waitFor(() => expect(serverSockets.size).toBe(0), { timeout: 2000 })
     })
 
-    it('opens new connections after closeDefaultTransports()', async () => {
+    it('closes the open connections, and opens new ones for a later request', async () => {
         const fetch = getDefaultFetch()
         await (await fetch(`${baseUrl}/json`)).json()
+        const opened = acceptedConnections
 
         await closeDefaultTransports()
 
+        // Well before undici's own keep-alive timeout would close them.
+        await vi.waitFor(() => expect(serverSockets.size).toBe(0), { timeout: 500 })
         const response = await fetch(`${baseUrl}/json`)
         expect(await response.json()).toEqual(PAYLOAD)
+        expect(acceptedConnections).toBe(opened + 1)
     })
 
     it('times out a stalled body with withTimeout', async () => {

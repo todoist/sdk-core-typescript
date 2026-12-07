@@ -28,6 +28,7 @@ describe('browser bundle', () => {
         const modules = output.flatMap((file) => (file.type === 'chunk' ? file.moduleIds : []))
         expect(unresolvedImports).toEqual([])
         expect(modules.filter((id) => id.includes('/node_modules/undici/'))).toEqual([])
-        expect(modules.filter((id) => id.endsWith('/src/transport.ts'))).toHaveLength(1)
+        // The default fetch is still exported, so undici was left out rather than the transport.
+        expect(output[0].exports).toContain('getDefaultFetch')
     })
 })

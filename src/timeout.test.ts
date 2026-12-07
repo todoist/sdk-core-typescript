@@ -123,7 +123,7 @@ describe('withTimeout', () => {
         await expect(request).rejects.toBe(reason)
     })
 
-    it("rejects with the caller's reason when the caller aborted before the request", async () => {
+    it('sends nothing when the caller aborted before the request', async () => {
         const fetch = vi.fn(stalledFetch)
         const controller = new AbortController()
         const reason = new Error('Cancelled by the user')
@@ -132,6 +132,76 @@ describe('withTimeout', () => {
         await expect(
             withTimeout(fetch, 30_000)('https://example.com/tasks', { signal: controller.signal }),
         ).rejects.toBe(reason)
+        expect(fetch).not.toHaveBeenCalled()
+    })
+
+    describe('with a streamed body', () => {
+        function streamingFetch(stream: ReadableStream<Uint8Array>): Fetch {
+            return async () => ({ ...jsonResponse({}), body: stream })
+        }
+
+        function streamOf(...chunks: string[]): ReadableStream<Uint8Array> {
+            return new ReadableStream({
+                start(controller) {
+                    for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+                    controller.close()
+                },
+            })
+        }
+
+        it('passes the chunks through and clears the timer at the end of the stream', async () => {
+            const response = await withTimeout(
+                streamingFetch(streamOf('one', 'two')),
+                30_000,
+            )('https://example.com/stream')
+            const chunks: string[] = []
+            const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+            for (;;) {
+                const { done, value } = await reader.read()
+                if (done) break
+                chunks.push(new TextDecoder().decode(value))
+            }
+
+            expect(chunks).toEqual(['one', 'two'])
+            expect(vi.getTimerCount()).toBe(0)
+        })
+
+        it('clears the timer when the stream is cancelled', async () => {
+            const response = await withTimeout(
+                streamingFetch(streamOf('one')),
+                30_000,
+            )('https://example.com/stream')
+
+            await response.body?.cancel()
+
+            expect(vi.getTimerCount()).toBe(0)
+        })
+
+        it('clears the timer when the stream fails', async () => {
+            const failing = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    controller.error(new TypeError('terminated'))
+                },
+            })
+            const response = await withTimeout(
+                streamingFetch(failing),
+                30_000,
+            )('https://example.com/stream')
+
+            await expect(
+                (response.body as ReadableStream<Uint8Array>).getReader().read(),
+            ).rejects.toThrow(new TypeError('terminated'))
+            expect(vi.getTimerCount()).toBe(0)
+        })
+
+        it('leaves the body unlocked for text() when the stream is never read', async () => {
+            const response = await withTimeout(
+                async () => ({ ...jsonResponse({ id: '1' }), body: streamOf('{"id":"1"}') }),
+                30_000,
+            )('https://example.com/tasks/1')
+
+            expect(await response.json()).toEqual({ id: '1' })
+        })
     })
 
     it('covers reading the body', async () => {
