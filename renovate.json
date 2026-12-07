@@ -11,6 +11,11 @@
             "matchPackageNames": ["conventional-changelog-conventionalcommits"],
             "allowedVersions": "<10",
             "description": "v10 needs conventional-changelog-writer@9, but stable @semantic-release/release-notes-generator (14.x) still uses writer@8, so release notes fail to render. Remove once release-notes-generator 15 is stable."
+        },
+        {
+            "matchPackageNames": ["camelcase"],
+            "allowedVersions": "<10",
+            "description": "v10 writes its regular expressions with the `v` flag (ES2024), a syntax error in Chrome before 112 and Safari before 17, which the SDKs' browser consumers still support. v9 converts keys the same way."
         }
     ]
 }
