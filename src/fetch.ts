@@ -3,7 +3,14 @@
  * timeout in milliseconds. A real `fetch` ignores `timeout` and is stopped by
  * `signal`; a host that can't abort a request uses `timeout` to give up itself.
  */
-export type FetchInit = RequestInit & { timeout?: number }
+export type FetchInit = RequestInit & {
+    timeout?: number
+    /**
+     * `half` when the body is a stream, which `fetch` requires for one. Not in
+     * every lib's `RequestInit`, so declared here.
+     */
+    duplex?: 'half'
+}
 
 /** The part of a `Response` the SDKs read. */
 export type FetchResponse = {

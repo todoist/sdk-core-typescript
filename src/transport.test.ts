@@ -1,6 +1,8 @@
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib'
+import { createApiClient } from './client.js'
+import { createMultipartBody, toFilePart } from './multipart.js'
 import { TimeoutError, withTimeout } from './timeout.js'
 import {
     closeDefaultTransports,
@@ -66,6 +68,17 @@ beforeAll(async () => {
                 }
                 response.writeHead(204).end()
             })
+            return
+        }
+
+        if (url.pathname === '/redirect') {
+            response.writeHead(302, { location: url.searchParams.get('to') ?? '/' }).end()
+            return
+        }
+
+        if (url.pathname === '/whoami') {
+            response.writeHead(200, { 'content-type': 'text/plain' })
+            response.end(`authorization=${request.headers.authorization ?? 'none'}`)
             return
         }
 
@@ -347,5 +360,60 @@ describe('suppressExperimentalWarnings', () => {
 
         expect(suppressExperimentalWarnings(() => 42)).toBe(42)
         expect(process.emitWarning).toBe(before)
+    })
+})
+
+describe('createApiClient over the default fetch in Node', () => {
+    it('uploads a multipart body whose file is a stream', async () => {
+        const encoder = new TextEncoder()
+        const file = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(encoder.encode('file '))
+                controller.enqueue(encoder.encode('contents'))
+                controller.close()
+            },
+        })
+        const multipart = createMultipartBody({
+            file: toFilePart(file, { fileName: 'notes.txt', contentType: 'text/plain' }),
+            fields: { note: 'Hello' },
+        })
+
+        await createApiClient({ baseUrl }).request({
+            method: 'POST',
+            path: 'upload',
+            body: multipart,
+            ignoreResponseBody: true,
+        })
+
+        expect(lastUpload?.contentType).toBe(multipart.contentType)
+        expect(lastUpload?.body).toContain(
+            'filename="notes.txt"\r\nContent-Type: text/plain\r\n\r\nfile contents\r\n',
+        )
+        expect(lastUpload?.body).toContain('name="note"\r\n\r\nHello\r\n')
+    })
+
+    it('follows a redirect itself, keeping the token on its own origin only', async () => {
+        const other = createServer((request, response) => {
+            response.writeHead(200, { 'content-type': 'text/plain' })
+            response.end(`authorization=${request.headers.authorization ?? 'none'}`)
+        })
+        const otherUrl = `http://${await listen(other)}`
+        const client = createApiClient({ baseUrl, token: 'secret' })
+
+        try {
+            const sameOrigin = await client.download({
+                path: 'redirect',
+                query: { to: '/whoami' },
+            })
+            const otherOrigin = await client.download({
+                path: 'redirect',
+                query: { to: `${otherUrl}/file` },
+            })
+
+            expect(await sameOrigin.text()).toBe('authorization=Bearer secret')
+            expect(await otherOrigin.text()).toBe('authorization=none')
+        } finally {
+            await close(other)
+        }
     })
 })

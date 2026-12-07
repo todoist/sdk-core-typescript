@@ -3,6 +3,8 @@ export {
     type ApiClient,
     type ApiClientOptions,
     type ApiResponse,
+    type DownloadOptions,
+    type DownloadTarget,
     type KeyCase,
     type Parser,
     type RequestOptions,
@@ -53,6 +55,15 @@ export {
     type RequestIdPolicy,
     type ResolveRequestIdArgs,
 } from './request-id.js'
+export {
+    createMultipartBody,
+    MultipartBody,
+    toFilePart,
+    type FilePart,
+    type FilePartOptions,
+    type MultipartBodyOptions,
+    type UploadFile,
+} from './multipart.js'
 export {
     fromObsidianRequestUrl,
     type ObsidianRequestUrl,

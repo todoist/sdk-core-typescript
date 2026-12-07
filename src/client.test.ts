@@ -1,6 +1,7 @@
 import { createApiClient, type ApiClientOptions } from './client.js'
 import { ApiRequestError, ArgumentError, NetworkError, type ErrorFactory } from './errors.js'
 import type { Fetch, FetchInit } from './fetch.js'
+import { createMultipartBody, toFilePart } from './multipart.js'
 
 type Call = { url: string; init: FetchInit }
 
@@ -927,6 +928,280 @@ describe('createApiClient', () => {
 
             await expect(client.request({ method: 'GET', path: 'a' })).rejects.toBe(invalid)
             expect(createError).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('uploads', () => {
+        it('sends a multipart body as it is, with its content type over the caller’s', async () => {
+            const { fetch, calls } = stubFetch(Response.json({ file_name: 'notes.txt' }))
+            const client = createApiClient({
+                baseUrl: 'https://api.example.com',
+                fetch,
+                token: 'secret',
+                keyCase: 'snake_case',
+            })
+            const multipart = createMultipartBody({
+                file: toFilePart(new File(['hello'], 'notes.txt', { type: 'text/plain' })),
+                fields: { project_id: '42' },
+            })
+
+            const data = await client.request({
+                method: 'POST',
+                path: 'uploads',
+                body: multipart,
+                bodyType: 'form',
+                headers: { 'Content-Type': 'application/json' },
+            })
+
+            expect(data).toEqual({ fileName: 'notes.txt' })
+            expect(calls[0].init.body).toBe(multipart.body)
+            expect(calls[0].init.duplex).toBeUndefined()
+            expect(calls[0].init.headers).toEqual({
+                'Content-Type': multipart.contentType,
+                Authorization: 'Bearer secret',
+            })
+        })
+
+        it('retries a Blob upload that carries a request id, sending the same body', async () => {
+            const { fetch, calls } = stubFetch(fetchFailed(), Response.json({}))
+            const client = createApiClient({
+                baseUrl: 'https://api.example.com',
+                fetch,
+                retry: { delay: () => 0 },
+            })
+            const multipart = createMultipartBody({ file: toFilePart(new Blob(['hello'])) })
+
+            await client.request({
+                method: 'POST',
+                path: 'uploads',
+                body: multipart,
+                requestId: 'r1',
+            })
+
+            expect(calls).toHaveLength(2)
+            expect(calls[1].init.body).toBe(multipart.body)
+        })
+
+        it('sends a stream body half duplex, and only once', async () => {
+            const { fetch, calls } = stubFetch(fetchFailed())
+            const client = createApiClient({
+                baseUrl: 'https://api.example.com',
+                fetch,
+                retry: { delay: () => 0 },
+            })
+            const multipart = createMultipartBody({
+                file: toFilePart(new ReadableStream<Uint8Array>(), { fileName: 'a.bin' }),
+            })
+
+            const error = await client
+                .request({ method: 'POST', path: 'uploads', body: multipart, requestId: 'r1' })
+                .catch((caught: unknown) => caught)
+
+            expect(error).toBeInstanceOf(NetworkError)
+            expect((error as NetworkError).attempts).toBe(1)
+            expect(calls).toHaveLength(1)
+            expect(calls[0].init.duplex).toBe('half')
+        })
+
+        it('rejects a stream upload with its 401 rather than send the spent stream again', async () => {
+            const { fetch } = stubFetch(Response.json({ error: 'expired' }, { status: 401 }))
+            const onUnauthorized = vi.fn(async () => true)
+            const client = createApiClient({
+                baseUrl: 'https://api.example.com',
+                fetch,
+                token: 'secret',
+                onUnauthorized,
+            })
+            const multipart = createMultipartBody({
+                file: toFilePart(new ReadableStream<Uint8Array>(), { fileName: 'a.bin' }),
+            })
+
+            await expect(
+                client.request({ method: 'POST', path: 'uploads', body: multipart }),
+            ).rejects.toMatchObject({ httpStatusCode: 401 })
+            expect(onUnauthorized).not.toHaveBeenCalled()
+            expect(fetch).toHaveBeenCalledTimes(1)
+        })
+    })
+
+    describe('downloads', () => {
+        function redirect(location: string, status = 302): Response {
+            return new Response('moved', { status, headers: { Location: location } })
+        }
+
+        function createClient(fetch: Fetch, options: Partial<ApiClientOptions> = {}) {
+            return createApiClient({
+                baseUrl: 'https://api.example.com/api/v1',
+                token: 'secret',
+                fetch,
+                headers: { 'X-Client': 'example-cli' },
+                createError: toExampleError,
+                ...options,
+            })
+        }
+
+        it('returns the response unread, from a path on the API with the token', async () => {
+            const file = new Response('file contents', {
+                headers: { 'Content-Type': 'text/plain' },
+            })
+            const { fetch, calls } = stubFetch(file)
+
+            const response = await createClient(fetch).download({
+                path: 'backups/download',
+                query: { file: 'a.zip' },
+            })
+
+            expect(file.bodyUsed).toBe(false)
+            expect(response.headers.get('Content-Type')).toBe('text/plain')
+            expect(await response.text()).toBe('file contents')
+            expect(calls[0].url).toBe('https://api.example.com/api/v1/backups/download?file=a.zip')
+            expect(calls[0].init).toMatchObject({ method: 'GET', redirect: 'manual' })
+            expect(calls[0].init.headers).toEqual({
+                'X-Client': 'example-cli',
+                Authorization: 'Bearer secret',
+            })
+        })
+
+        it('uses a full URL as it is, sending the token to another origin only with auth: true', async () => {
+            const { fetch, calls } = stubFetch(new Response('a'), new Response('b'))
+            const client = createClient(fetch)
+            const url = 'https://files.example.com/a/b/?signature=x%2By'
+
+            await client.download({ url })
+            await client.download({ url, auth: true, query: { download: true } })
+
+            expect(calls[0].url).toBe(url)
+            expect(calls[0].init.headers).toEqual({ 'X-Client': 'example-cli' })
+            expect(calls[1].url).toBe(`${url}&download=true`)
+            expect(calls[1].init.headers).toEqual({
+                'X-Client': 'example-cli',
+                Authorization: 'Bearer secret',
+            })
+        })
+
+        it('follows redirects, dropping the token at another origin and not taking it back', async () => {
+            const first = redirect('/api/v1/files/1')
+            const { fetch, calls } = stubFetch(
+                first,
+                redirect('https://cdn.example.net/f/1?sig=x', 307),
+                redirect('https://api.example.com/api/v1/files/1/raw', 301),
+                new Response('file contents'),
+            )
+
+            const response = await createClient(fetch).download({ path: 'files/1/download' })
+
+            expect(await response.text()).toBe('file contents')
+            expect(calls.map((call) => call.url)).toEqual([
+                'https://api.example.com/api/v1/files/1/download',
+                'https://api.example.com/api/v1/files/1',
+                'https://cdn.example.net/f/1?sig=x',
+                'https://api.example.com/api/v1/files/1/raw',
+            ])
+            expect(
+                calls.map((call) => (call.init.headers as Record<string, string>).Authorization),
+            ).toEqual(['Bearer secret', 'Bearer secret', undefined, undefined])
+            expect(calls.every((call) => call.init.redirect === 'manual')).toBe(true)
+            expect(first.bodyUsed).toBe(true)
+        })
+
+        it('lets the fetch follow an opaque redirect itself, with the token it had', async () => {
+            // What a browser gives for `redirect: 'manual'`: no status, no Location.
+            const opaque = {
+                ok: false,
+                status: 0,
+                statusText: '',
+                headers: new Headers(),
+                body: null,
+                text: async () => '',
+            } as unknown as Response
+            const { fetch, calls } = stubFetch(opaque, new Response('file contents'))
+
+            const response = await createClient(fetch).download({ path: 'files/1' })
+
+            expect(await response.text()).toBe('file contents')
+            expect(calls).toHaveLength(2)
+            expect(calls[1].url).toBe(calls[0].url)
+            expect(calls[1].init.redirect).toBe('follow')
+            expect(calls[1].init.headers).toEqual(calls[0].init.headers)
+        })
+
+        it('gives up after 5 redirects', async () => {
+            const { fetch, calls } = stubFetch(
+                ...Array.from({ length: 6 }, (_, index) => redirect(`/hop/${index}`)),
+            )
+
+            const error = await createClient(fetch)
+                .download({ path: 'files/1' })
+                .catch((caught: unknown) => caught)
+
+            expect(error).toBeInstanceOf(ExampleRequestError)
+            expect(error).toMatchObject({
+                message: 'Too many redirects (more than 5)',
+                httpStatusCode: 302,
+            })
+            expect(calls).toHaveLength(6)
+        })
+
+        it.each([
+            ['no Location', new Response('moved', { status: 302 })],
+            ['a Location that is not HTTP', redirect('ftp://files.example.com/a')],
+            ['a Location that is not a URL', redirect('https://[')],
+            ['a status that is not a redirect', redirect('/elsewhere', 300)],
+        ])('rejects a redirect with %s as an error status', async (_, response) => {
+            const { fetch } = stubFetch(response)
+
+            await expect(createClient(fetch).download({ path: 'files/1' })).rejects.toMatchObject({
+                name: 'ExampleRequestError',
+                message: `Request failed with status ${response.status}`,
+                responseData: 'moved',
+            })
+        })
+
+        it('rejects an error status with the body the API sent', async () => {
+            const { fetch } = stubFetch(Response.json({ error: 'Not found' }, { status: 404 }))
+
+            await expect(createClient(fetch).download({ path: 'files/1' })).rejects.toMatchObject({
+                name: 'ExampleRequestError',
+                httpStatusCode: 404,
+                responseData: { error: 'Not found' },
+            })
+        })
+
+        it('downloads again from the start with a new token after a refresh', async () => {
+            let token = 'expired-token'
+            const onUnauthorized = vi.fn(async () => {
+                token = 'fresh-token'
+                return true
+            })
+            const { fetch, calls } = stubFetch(
+                redirect('/api/v1/files/1/raw'),
+                Response.json({ error: 'expired' }, { status: 401 }),
+                redirect('/api/v1/files/1/raw'),
+                new Response('file contents'),
+            )
+
+            const response = await createClient(fetch, {
+                token: () => token,
+                onUnauthorized,
+            }).download({ path: 'files/1' })
+
+            expect(await response.text()).toBe('file contents')
+            expect(onUnauthorized).toHaveBeenCalledTimes(1)
+            expect(calls[2].url).toBe('https://api.example.com/api/v1/files/1')
+            expect(calls[2].init.headers).toMatchObject({ Authorization: 'Bearer fresh-token' })
+        })
+
+        it('leaves the token alone after a 401 from an origin it was not sent to', async () => {
+            const onUnauthorized = vi.fn(async () => true)
+            const { fetch } = stubFetch(
+                redirect('https://cdn.example.net/f/1'),
+                new Response('expired link', { status: 401 }),
+            )
+
+            await expect(
+                createClient(fetch, { onUnauthorized }).download({ path: 'files/1' }),
+            ).rejects.toMatchObject({ httpStatusCode: 401, responseData: 'expired link' })
+            expect(onUnauthorized).not.toHaveBeenCalled()
         })
     })
 })

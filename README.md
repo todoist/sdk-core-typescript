@@ -147,7 +147,7 @@ const task = await client.request({
 Client options:
 
 - `baseUrl`, required. Paths are joined onto it with `joinUrl`, so its own path is kept.
-- `token`: a string, or a function called before every request for a token that changes. Sent as `Authorization: Bearer <token>` to the client's own origin, and left out when missing. `onUnauthorized(error)` is called when the API answers with a 401: resolve `true` once the token is refreshed and the request is sent once more, with a new token from `token`.
+- `token`: a string, or a function called before every request for a token that changes. Sent as `Authorization: Bearer <token>` to the client's own origin, and left out when missing. `onUnauthorized(error)` is called when the API answers with a 401: resolve `true` once the token is refreshed and the request is sent once more, with a new token from `token`. A request whose body is a stream can't be sent again, so its 401 rejects without calling it.
 - `fetch` (default `getDefaultFetch()`), `timeout` per attempt (30 seconds by default, `0` for none) and `retry`, the `withRetry` options or `false` to send each request once.
 - `keyCase: 'snake_case'` converts request bodies and query parameters to snake_case and response bodies to camelCase, with `verbatimKeys` (see Key casing). The default, `camelCase`, sends and returns keys as they are.
 - `arrayFormat` for arrays in a query string or a form body: `repeat` unless set.
@@ -158,7 +158,7 @@ Client options:
 
 Request options: `method`, `path`, `query`, `body`, `headers`, `signal`, `requestId`, `timeout`, plus:
 
-- `bodyType: 'form'` sends an object body as `application/x-www-form-urlencoded` rather than JSON. A body sets `Content-Type`, which no other header can override; a request without one sends no `Content-Type`.
+- `bodyType: 'form'` sends an object body as `application/x-www-form-urlencoded` rather than JSON. A `MultipartBody` (see Uploads and downloads) is sent as it is, whatever `bodyType` says. A body sets `Content-Type`, which no other header can override; a request without one sends no `Content-Type`.
 - `baseUrl` replaces the client's for one request, and `unwrap` replaces the client's (`false` returns the whole body).
 - `auth`: by default the token goes only to the client's own origin, so a request whose `baseUrl` points at another host, such as a file server, doesn't carry the API's credentials. `auth: true` sends it wherever the request goes, and `auth: false` never sends it. `onUnauthorized` is called only for a request that carried the token.
 - `opaqueKeyMaps` (see Key casing), in both directions.
@@ -170,6 +170,34 @@ Headers are merged in this order, each overriding the ones before, whatever thei
 `request(options)` resolves to the data: the parsed JSON body, its text when it isn't JSON, or `undefined` when it is empty. `requestWithResponse(options)` resolves to `{ data, status, headers, requestId, traceId }`, where `requestId` is the response's `X-Request-Id` or else the one sent, and `traceId` the response's `X-Trace-Id`.
 
 A response with an error status rejects with an `ApiRequestError` whose `responseData` is the body as the API sent it, unconverted (`undefined` when it couldn't be read). A request that got no response, or a successful response whose body stopped arriving, rejects with a `NetworkError`. Both go through `createError`. Aborting `signal` rejects with its reason, and errors from `parse`, `token` and `onUnauthorized`, or from the fetch for any other reason, are thrown as they are.
+
+### Uploads and downloads
+
+`toFilePart(file, { fileName, contentType })` takes a file to upload: a `Blob` or `File`, bytes (a `Uint8Array`, which a Node `Buffer` is) or a web `ReadableStream`. Each works in Node and in browsers alike, so the core loads no Node module for them. In Node, turn a path into a `Blob` with `fs.openAsBlob(path)`, and a Node stream into a web one with `Readable.toWeb(stream)`. It returns the file with its:
+
+- `name`: `fileName`, else a `File`'s name, else `upload`. Bytes and streams have no name of their own, so they need `fileName`.
+- `type`: `contentType`, else the `Blob`'s type, else one inferred from the name's extension, else `application/octet-stream`. It goes into a part header, so a type that isn't printable ASCII is rejected with an `ArgumentError`.
+- `size` in bytes, or `undefined` for a stream.
+
+`createMultipartBody({ file, fileField, fields })` lays out a `multipart/form-data` body: the file in `fileField` (`file` by default), then `fields`, leaving out `null` and `undefined` values. Field names are sent as given rather than key-cased. Pass it as a request's `body`, which sends it with its own `Content-Type`:
+
+```ts
+const attachment = await client.request({
+    method: 'POST',
+    path: 'uploads',
+    body: createMultipartBody({
+        file: toFilePart(args.file, { fileName: args.fileName }),
+        fields: { project_id: args.projectId },
+    }),
+    parse: AttachmentSchema,
+})
+```
+
+The body is a `Blob`, or a stream when the file is one, rather than a `FormData`, so a streamed file isn't read into memory first and the body goes through any fetch, a host's own included. (Undici sends a `FormData` from another copy of undici, such as Node's global one, as the text `[object FormData]`.) Names in the part headers are escaped as browsers escape them (`"`, CR and LF), so a file name can't add a header. A stream is sent as it is read: it can only be sent once, so a request with one is never retried, and its 401 rejects without calling `onUnauthorized`.
+
+`client.download(options)` sends a `GET` for a file and resolves to the successful response unread, to read with `arrayBuffer()`, `text()` or `body`. Read or cancel it, since the timeout runs until the body has been read, and give a large file a longer `timeout`. It takes a `path` (and optionally a `baseUrl`) or a full `url`, used as it is, such as a file URL the API returned, plus `query`, `headers`, `signal`, `requestId`, `timeout` and `auth`, as a request does.
+
+Redirects are followed by the client rather than the fetch, at most 5, so the token is dropped at the first redirect to another origin, such as a file server handing over to a CDN, whatever fetch the client uses. A browser hides where a redirect leads, so there the browser follows it and drops the token itself, as the fetch standard requires. An error status, or a sixth redirect, rejects with an `ApiRequestError` through `createError`, and a 401 from a URL the token went to goes through `onUnauthorized` as a request's does.
 
 ### Testing
 
