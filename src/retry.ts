@@ -1,5 +1,5 @@
 import { NetworkError, parseRetryAfter } from './errors.js'
-import type { Fetch, FetchInit, FetchResponse } from './fetch.js'
+import { discardResponseBody, type Fetch, type FetchInit, type FetchResponse } from './fetch.js'
 import { REQUEST_ID_HEADER } from './request-id.js'
 
 /** The statuses `retryOnStatus: true` retries: rate limits and a gateway or server that is briefly unavailable. */
@@ -77,17 +77,13 @@ export function withRetry(fetch: Fetch, options: RetryOptions = {}): Fetch {
                     await sleep(delay(attempt), signal)
                     continue
                 }
-                throw new NetworkError(describeTransportFailure(error, attempt), {
-                    cause: error,
-                    attempts: attempt,
-                    timedOut: (error as Error).name === 'TimeoutError',
-                })
+                throw toNetworkError(error, attempt)
             }
 
             if (!canRetry || !retryStatuses.includes(response.status)) return response
             const retryAfterMs = parseRetryAfter(response.headers.get('retry-after'))
             if (retryAfterMs !== undefined && retryAfterMs > maxRetryAfterMs) return response
-            discardBody(response)
+            discardResponseBody(response)
             await sleep(retryAfterMs ?? delay(attempt), signal)
         }
     }
@@ -102,15 +98,6 @@ export function isNetworkError(error: unknown): boolean {
     return (
         error instanceof Error && withCauses(error).some((cause) => cause instanceof NetworkError)
     )
-}
-
-/**
- * Releases what a response being retried holds: its connection, and through a
- * wrapper such as `withTimeout`, its timer. The body is never read.
- */
-function discardBody(response: FetchResponse): void {
-    const discarding = response.body ? response.body.cancel() : response.text()
-    discarding.catch(() => undefined)
 }
 
 function toRetryStatuses(retryOnStatus: RetryOptions['retryOnStatus']): readonly number[] {
@@ -166,7 +153,7 @@ const NETWORK_ERROR_CODES = new Set([
  */
 const FETCH_FAILURE_MESSAGE = /fetch failed|failed to fetch|load failed/i
 
-function isTransportFailure(error: unknown): error is Error {
+export function isTransportFailure(error: unknown): error is Error {
     if (!(error instanceof Error)) return false
     if (
         (error.name === 'TypeError' && FETCH_FAILURE_MESSAGE.test(error.message)) ||
@@ -220,6 +207,18 @@ function describeTransportFailure(error: Error, attempts: number): string {
     const detail = causes.length > 0 ? ` (${causes.join(' <- ')})` : ''
     const tries = attempts > 1 ? ` after ${attempts} attempts` : ''
     return `${error.message}${detail}${tries}`
+}
+
+/**
+ * The {@link NetworkError} for a request that got no response, or whose body
+ * stopped arriving, after `attempts` sends.
+ */
+export function toNetworkError(error: Error, attempts: number): NetworkError {
+    return new NetworkError(describeTransportFailure(error, attempts), {
+        cause: error,
+        attempts,
+        timedOut: error.name === 'TimeoutError',
+    })
 }
 
 /** Exponential backoff with jitter, so callers whose connections all dropped at once don't reconnect in step. */

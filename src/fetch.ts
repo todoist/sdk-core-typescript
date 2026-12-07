@@ -83,3 +83,14 @@ export async function readResponseBody(response: Pick<FetchResponse, 'text'>): P
         return text
     }
 }
+
+/**
+ * Releases a response without using its body: cancels the stream, or reads and
+ * drops the text when the fetch gives no stream, so the connection, and any
+ * timer a wrapper such as `withTimeout` holds for it, are freed. A failure is
+ * ignored.
+ */
+export function discardResponseBody(response: Pick<FetchResponse, 'body' | 'text'>): void {
+    const discarding = response.body ? response.body.cancel() : response.text()
+    discarding.catch(() => undefined)
+}

@@ -1,4 +1,14 @@
 export {
+    createApiClient,
+    type ApiClient,
+    type ApiClientOptions,
+    type ApiResponse,
+    type KeyCase,
+    type Parser,
+    type RequestOptions,
+    type TokenProvider,
+} from './client.js'
+export {
     ApiRequestError,
     ArgumentError,
     NetworkError,

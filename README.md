@@ -121,6 +121,55 @@ camelCaseKeys(
 
 `isNetworkError(error)` is true for a `NetworkError`, or an error with one in its `cause` chain, so it still works after an SDK wraps the core's errors in its own class.
 
+### API client
+
+`createApiClient(options)` puts the pieces above together into a client for one API, which an SDK's endpoint methods call:
+
+```ts
+const client = createApiClient({
+    baseUrl: 'https://api.example.com/api/v1',
+    token: () => auth.currentToken(),
+    keyCase: 'snake_case',
+    arrayFormat: 'json',
+    requestIds: {},
+    createError: toExampleError,
+})
+
+const task = await client.request({
+    method: 'POST',
+    path: buildPath('tasks', taskId, 'move'),
+    body: { projectId },
+    parse: TaskSchema,
+})
+```
+
+Client options:
+
+- `baseUrl`, required. Paths are joined onto it with `joinUrl`, so its own path is kept.
+- `token`: a string, or a function called before every request for a token that changes. Sent as `Authorization: Bearer <token>` to the client's own origin, and left out when missing. `onUnauthorized(error)` is called when the API answers with a 401: resolve `true` once the token is refreshed and the request is sent once more, with a new token from `token`.
+- `fetch` (default `getDefaultFetch()`), `timeout` per attempt (30 seconds by default, `0` for none) and `retry`, the `withRetry` options or `false` to send each request once.
+- `keyCase: 'snake_case'` converts request bodies and query parameters to snake_case and response bodies to camelCase, with `verbatimKeys` (see Key casing). The default, `camelCase`, sends and returns keys as they are.
+- `arrayFormat` for arrays in a query string or a form body: `repeat` unless set.
+- `defaultHeaders` are the SDK's own. `headers` takes the `CustomHeaders` an SDK's user passes, and overrides them.
+- `requestIds`: the `RequestIdPolicy` for generated `X-Request-Id`s, off unless set. A generated id also lets `withRetry` retry a write, so turn it on only for an API that recognises a repeated write by its request id.
+- `unwrap(body)` takes the data out of a response envelope such as `{ data, pagination }`. It sees the body as the API sent it, before key conversion, and isn't called for an empty body.
+- `createError`, the `ErrorFactory` that turns the core's errors into the SDK's.
+
+Request options: `method`, `path`, `query`, `body`, `headers`, `signal`, `requestId`, `timeout`, plus:
+
+- `bodyType: 'form'` sends an object body as `application/x-www-form-urlencoded` rather than JSON. A body sets `Content-Type`, which no other header can override; a request without one sends no `Content-Type`.
+- `baseUrl` replaces the client's for one request, and `unwrap` replaces the client's (`false` returns the whole body).
+- `auth`: by default the token goes only to the client's own origin, so a request whose `baseUrl` points at another host, such as a file server, doesn't carry the API's credentials. `auth: true` sends it wherever the request goes, and `auth: false` never sends it. `onUnauthorized` is called only for a request that carried the token.
+- `opaqueKeyMaps` (see Key casing), in both directions.
+- `parse`: anything with a `parse(data)` method, such as a zod schema, called with the converted data. Its errors are thrown as they are.
+- `ignoreResponseBody: true` resolves on a successful response without reading its body (the data is `undefined`), for an endpoint whose body the SDK has no use for. An error response's body is still read.
+
+Headers are merged in this order, each overriding the ones before, whatever their case: `defaultHeaders`, `headers`, the request's `headers`, the body's `Content-Type`, `Authorization` and `X-Request-Id`.
+
+`request(options)` resolves to the data: the parsed JSON body, its text when it isn't JSON, or `undefined` when it is empty. `requestWithResponse(options)` resolves to `{ data, status, headers, requestId, traceId }`, where `requestId` is the response's `X-Request-Id` or else the one sent, and `traceId` the response's `X-Trace-Id`.
+
+A response with an error status rejects with an `ApiRequestError` whose `responseData` is the body as the API sent it, unconverted (`undefined` when it couldn't be read). A request that got no response, or a successful response whose body stopped arriving, rejects with a `NetworkError`. Both go through `createError`. Aborting `signal` rejects with its reason, and errors from `parse`, `token` and `onUnauthorized`, or from the fetch for any other reason, are thrown as they are.
+
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, scripts and the release process, and [AGENTS.md](AGENTS.md) for the rules that apply to every change.
