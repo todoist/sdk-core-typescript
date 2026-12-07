@@ -5,6 +5,7 @@ import {
     type ObsidianRequestUrlParam,
     type ObsidianRequestUrlResponse,
 } from './obsidian.js'
+import { isNetworkError } from './retry.js'
 
 function obsidianResponse(
     status: number,
@@ -102,6 +103,42 @@ describe('fromObsidianRequestUrl', () => {
         expect(text).toContain('name="file_name"\r\n\r\nnotes.txt')
     })
 
+    it('sends a string body as text/plain when the caller set no content type', async () => {
+        const requestUrl = stubRequestUrl(obsidianResponse(200, '{}'))
+
+        await fromObsidianRequestUrl(requestUrl)('https://api.example.com/notes', {
+            method: 'POST',
+            body: 'Buy milk',
+        })
+
+        expect(requestUrl.mock.calls[0]?.[0]).toMatchObject({
+            body: 'Buy milk',
+            contentType: 'text/plain;charset=UTF-8',
+        })
+    })
+
+    it('rejects a failed requestUrl as fetch does, with the error as its cause', async () => {
+        const failure = new Error('net::ERR_INTERNET_DISCONNECTED')
+        const requestUrl = vi.fn(async () => Promise.reject(failure))
+
+        const sending = fromObsidianRequestUrl(requestUrl)('https://api.example.com/tasks')
+
+        await expect(sending).rejects.toThrow(new TypeError('fetch failed'))
+        await expect(sending).rejects.toMatchObject({ cause: failure })
+    })
+
+    it('rejects with the reason, without sending, when the signal is already aborted', async () => {
+        const requestUrl = stubRequestUrl(obsidianResponse(200, '{}'))
+        const reason = new Error('Cancelled')
+
+        const sending = fromObsidianRequestUrl(requestUrl)('https://api.example.com/tasks', {
+            signal: AbortSignal.abort(reason),
+        })
+
+        await expect(sending).rejects.toBe(reason)
+        expect(requestUrl).not.toHaveBeenCalled()
+    })
+
     it("keeps the caller's content type for a binary body", async () => {
         const requestUrl = stubRequestUrl(obsidianResponse(200, '{}'))
 
@@ -134,6 +171,48 @@ describe('fromObsidianRequestUrl', () => {
                 httpStatusCode: 404,
                 responseData: { error: 'Task not found' },
             })
+        })
+
+        it('retries a failed requestUrl, then rejects with a NetworkError', async () => {
+            const requestUrl = vi.fn(async () =>
+                Promise.reject(new Error('net::ERR_INTERNET_DISCONNECTED')),
+            )
+            const client = createApiClient({
+                baseUrl: 'https://api.example.com',
+                fetch: fromObsidianRequestUrl(requestUrl),
+                retry: { retries: 1, delay: () => 0 },
+            })
+
+            const error = await client
+                .request({ method: 'GET', path: 'tasks' })
+                .catch((caught: unknown) => caught)
+
+            expect(requestUrl).toHaveBeenCalledTimes(2)
+            expect(error).toBeInstanceOf(NetworkError)
+            expect(isNetworkError(error)).toBe(true)
+            expect((error as Error).message).toContain('net::ERR_INTERNET_DISCONNECTED')
+        })
+
+        it('rejects with the reason when the caller aborts, even with no timeout', async () => {
+            const requestUrl = vi.fn(() => new Promise<ObsidianRequestUrlResponse>(() => {}))
+            const client = createApiClient({
+                baseUrl: 'https://api.example.com',
+                fetch: fromObsidianRequestUrl(requestUrl),
+                timeout: 0,
+                retry: false,
+            })
+            const controller = new AbortController()
+            const reason = new Error('Cancelled')
+
+            const sending = client.request({
+                method: 'GET',
+                path: 'tasks',
+                signal: controller.signal,
+            })
+            await vi.waitFor(() => expect(requestUrl).toHaveBeenCalled())
+            controller.abort(reason)
+
+            await expect(sending).rejects.toBe(reason)
         })
 
         it('gives up on a request requestUrl never answers, at the timeout', async () => {

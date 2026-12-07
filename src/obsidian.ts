@@ -1,4 +1,5 @@
 import { fromCustomFetch, type Fetch } from './fetch.js'
+import { untilAborted } from './timeout.js'
 
 /** The request Obsidian's `requestUrl` takes, as the `obsidian` package declares it. */
 export type ObsidianRequestUrlParam = {
@@ -36,24 +37,37 @@ export type ObsidianRequestUrl = (
  * const fetch = fromObsidianRequestUrl(requestUrl)
  * ```
  *
- * An error status resolves like any other response, as with `fetch`.
- * `requestUrl` can't be cancelled, so it ignores `signal` and `timeout`:
- * wrap it in `withTimeout`, as the API client does, to give up on a request.
+ * As with `fetch`, an error status resolves like any other response, and a
+ * request that gets no response rejects with a `TypeError` saying
+ * `fetch failed`, with Obsidian's error as its `cause`, so retries and
+ * `isNetworkError` treat it as a network failure.
+ *
+ * `requestUrl` can't be cancelled. Aborting `signal` rejects the request at
+ * once while Obsidian finishes it in the background, and `timeout` is left to
+ * `withTimeout`, which the API client applies.
  */
 export function fromObsidianRequestUrl(requestUrl: ObsidianRequestUrl): Fetch {
     return fromCustomFetch(async (url, init = {}) => {
+        const signal = init.signal ?? undefined
+        if (signal?.aborted) throw signal.reason
         const headers = Object.fromEntries(new Headers(init.headers))
         const { body, contentType } = await encodeBody(init.body)
-        const response = await requestUrl({
+        // Obsidian rejects with its own errors, such as Electron's
+        // `net::ERR_INTERNET_DISCONNECTED`, which the core wouldn't recognise as
+        // network failures.
+        const sending = requestUrl({
             url,
             method: init.method ?? 'GET',
             headers,
             body,
-            // The type a FormData or Blob body brings, such as multipart with
-            // its boundary, unless the caller set one.
+            // The type the body brings, such as multipart with its boundary,
+            // unless the caller set one.
             contentType: headers['content-type'] === undefined ? contentType : undefined,
             throw: false,
+        }).catch((error: unknown) => {
+            throw new TypeError('fetch failed', { cause: error })
         })
+        const response = await (signal ? untilAborted(sending, signal) : sending)
         return {
             ok: response.status >= 200 && response.status < 300,
             status: response.status,
@@ -69,15 +83,16 @@ export function fromObsidianRequestUrl(requestUrl: ObsidianRequestUrl): Fetch {
 }
 
 /**
- * The body as the string or ArrayBuffer `requestUrl` takes. Anything else,
- * such as FormData, a Blob or a typed array, is encoded the way `fetch` would
- * encode it, along with the content type that brings.
+ * The body as the string or ArrayBuffer `requestUrl` takes, with the content
+ * type `fetch` would give it. Anything else, such as FormData, a Blob or a
+ * typed array, is encoded the way `fetch` would encode it.
  */
 async function encodeBody(
     body: RequestInit['body'],
 ): Promise<{ body?: string | ArrayBuffer; contentType?: string }> {
     if (body === null || body === undefined) return {}
-    if (typeof body === 'string' || body instanceof ArrayBuffer) return { body }
+    if (typeof body === 'string') return { body, contentType: 'text/plain;charset=UTF-8' }
+    if (body instanceof ArrayBuffer) return { body }
     const encoded = new Response(body)
     return {
         body: await encoded.arrayBuffer(),
