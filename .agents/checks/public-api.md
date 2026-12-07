@@ -1,6 +1,6 @@
 # Check: public API
 
-What the Doist SDKs see: everything exported from `src/index.ts` and any subpath barrel, its names, signatures, options and behaviour, plus the runtime dependencies and the Node engine. What a request looks like on the wire (headers, body casing, retries, timeouts) and the errors a call throws are part of it: they reach every app that uses an SDK, which may match on an error's class or fields.
+What the Todoist SDKs see: everything exported from `src/index.ts` and any subpath barrel, its names, signatures, options and behaviour, plus the runtime dependencies and the Node engine. What a request looks like on the wire (headers, body casing, retries, timeouts) and the errors a call throws are part of it: they reach every app that uses an SDK, which may match on an error's class or fields.
 
 ## Report
 

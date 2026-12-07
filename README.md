@@ -1,6 +1,6 @@
 # @todoist/sdk-core
 
-Shared core for the Doist TypeScript SDKs: [`@todoist/sdk`](https://github.com/todoist/todoist-sdk-typescript), [`@todoist/comms-sdk`](https://github.com/todoist/comms-sdk-typescript), [`@todoist/twist-sdk`](https://github.com/todoist/twist-sdk-typescript) and [`@todoist/automations-sdk`](https://www.npmjs.com/package/@todoist/automations-sdk).
+Shared core for the Todoist TypeScript SDKs: [`@todoist/sdk`](https://github.com/todoist/todoist-sdk-typescript), [`@todoist/comms-sdk`](https://github.com/todoist/comms-sdk-typescript), [`@todoist/twist-sdk`](https://github.com/todoist/twist-sdk-typescript) and [`@todoist/automations-sdk`](https://www.npmjs.com/package/@todoist/automations-sdk).
 
 Each of those SDKs carries its own copy of much the same plumbing today, such as the HTTP transport, authentication, error types and case conversion. This package is where that code moves, so a fix made once reaches every SDK. Anything specific to one product (base URLs, endpoints, resource types, error codes) stays in its SDK and reaches the core through options.
 
