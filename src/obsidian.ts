@@ -45,6 +45,11 @@ export type ObsidianRequestUrl = (
  * `requestUrl` can't be cancelled. Aborting `signal` rejects the request at
  * once while Obsidian finishes it in the background, and `timeout` is left to
  * `withTimeout`, which the API client applies.
+ *
+ * `requestUrl` also follows redirects itself, with no way to stop it, so
+ * `redirect: 'manual'` has no effect. A client's `download()` through it can't
+ * drop the token at a redirect to another origin: Obsidian decides what goes
+ * on. Don't send the token (`auth: false`) to a URL that redirects elsewhere.
  */
 export function fromObsidianRequestUrl(requestUrl: ObsidianRequestUrl): Fetch {
     return fromCustomFetch(async (url, init = {}) => {

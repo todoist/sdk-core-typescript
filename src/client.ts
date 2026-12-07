@@ -2,6 +2,7 @@ import { camelCaseKeys, snakeCaseKeys, type FieldNames } from './case-conversion
 import { ApiRequestError, ArgumentError, NetworkError, type ErrorFactory } from './errors.js'
 import { discardResponseBody, readResponseBody, type Fetch, type FetchResponse } from './fetch.js'
 import { buildHeaders, mergeHeaders, resolveCustomHeaders, type CustomHeaders } from './headers.js'
+import { isReadableStream, MultipartBody } from './multipart.js'
 import { appendQuery, serializeQuery, type ArrayFormat, type QueryParams } from './query.js'
 import {
     REQUEST_ID_HEADER,
@@ -36,7 +37,9 @@ export type ApiClientOptions = {
     /**
      * Called when the API answers a request with a 401. Resolve to `true` once
      * the token has been refreshed, and the request is sent once more with a
-     * new token from `token`. Otherwise the request rejects with the 401.
+     * new token from `token`. Otherwise the request rejects with the 401. A
+     * request whose body is a stream can't be sent again, so it rejects with
+     * the 401 without calling this.
      */
     onUnauthorized?: (error: ApiRequestError) => boolean | Promise<boolean>
     /**
@@ -93,7 +96,11 @@ export type RequestOptions<T = unknown> = {
     baseUrl?: string
     /** Query parameters. `null` and `undefined` are left out. */
     query?: QueryParams
-    /** The request body, sent as JSON unless `bodyType` is `form`. `undefined` sends none. */
+    /**
+     * The request body, sent as JSON unless `bodyType` is `form`. A
+     * {@link MultipartBody} is sent as it is, with its own `Content-Type`.
+     * `undefined` sends none.
+     */
     body?: unknown
     /** `form` sends an object body as `application/x-www-form-urlencoded`. Defaults to `json`. */
     bodyType?: 'json' | 'form'
@@ -128,6 +135,43 @@ export type RequestOptions<T = unknown> = {
     ignoreResponseBody?: boolean
 }
 
+/** Where a download starts: a path on the API, or a full URL such as one the API returned. */
+export type DownloadTarget =
+    | {
+          /** Joined onto the base URL. Encode caller-supplied segments with `buildPath`. */
+          path: string
+          /** Replaces the client's base URL for this download. */
+          baseUrl?: string
+          url?: never
+      }
+    | {
+          /** A full URL, used as it is rather than joined onto the base URL. */
+          url: string
+          path?: never
+          baseUrl?: never
+      }
+
+export type DownloadOptions = DownloadTarget & {
+    /** Query parameters, added after any the URL already has. `null` and `undefined` are left out. */
+    query?: QueryParams
+    /** Headers for this download. They override the client's, but never the token or the request id. */
+    headers?: Record<string, string>
+    signal?: AbortSignal
+    /** The `X-Request-Id` to send. Always sent, whatever the client's `requestIds`. */
+    requestId?: string
+    /**
+     * Replaces the client's timeout for each request the download makes. It
+     * covers reading the body too, so allow for the file's size.
+     */
+    timeout?: number
+    /**
+     * Whether to send the token to the first URL. By default it is sent only to
+     * the client's own origin, as for a request. Either way it isn't sent on
+     * after a redirect to another origin.
+     */
+    auth?: boolean
+}
+
 export type ApiResponse<T> = {
     data: T
     status: number
@@ -143,20 +187,49 @@ export type ApiClient = {
     request<T = unknown>(options: RequestOptions<T>): Promise<T>
     /** Sends a request and returns the data with the response's status, headers and ids. */
     requestWithResponse<T = unknown>(options: RequestOptions<T>): Promise<ApiResponse<T>>
+    /**
+     * Downloads a file with a `GET` and returns the successful response
+     * unread, for the caller to read through `arrayBuffer()`, `text()` or
+     * `body`. Read or cancel it: the timeout runs until the body has been
+     * read.
+     *
+     * Redirects are followed here rather than by the fetch, at most 5, so at
+     * the first redirect to another origin the token, and any `Authorization`,
+     * `Cookie` or `Proxy-Authorization` header, is dropped. That relies on the
+     * fetch honouring `redirect: 'manual'`, as `fetch` does: one that follows
+     * redirects itself, such as Obsidian's `requestUrl`, decides what to send
+     * on. In a browser, which hides where a redirect leads, the browser
+     * follows them and drops the credentials itself, as the fetch standard
+     * requires.
+     */
+    download(options: DownloadOptions): Promise<FetchResponse>
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const TRACE_ID_HEADER = 'X-Trace-Id'
 const UNAUTHORIZED = 401
+const MAX_REDIRECTS = 5
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
+/** The headers that carry credentials, dropped at a redirect to another origin as `fetch` drops them. */
+const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization']
+
+type RequestBody = string | Blob | ReadableStream<Uint8Array>
 
 type PreparedRequest = {
     method: HttpMethod
     url: string
-    body: string | undefined
+    body: RequestBody | undefined
     headers: Record<string, string>
     requestId: string | undefined
     withToken: boolean
 }
+
+type PrepareArgs = Pick<
+    RequestOptions,
+    'method' | 'query' | 'body' | 'bodyType' | 'headers' | 'requestId' | 'auth' | 'opaqueKeyMaps'
+>
+
+type SendArgs = Pick<RequestOptions, 'signal' | 'timeout'>
 
 /**
  * A client for one API: it builds each request (URL, query string, headers,
@@ -177,7 +250,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     const createError: ErrorFactory = options.createError ?? ((error) => error)
     const arrayFormat = options.arrayFormat ?? 'repeat'
 
-    function prepare(args: RequestOptions<unknown>): PreparedRequest {
+    function prepare(target: string, args: PrepareArgs): PreparedRequest {
         const toWire = (value: unknown) =>
             options.keyCase === 'snake_case'
                 ? snakeCaseKeys(value, {
@@ -186,7 +259,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
                   })
                 : value
 
-        let url = joinUrl(args.baseUrl ?? options.baseUrl, args.path)
+        let url = target
         if (args.query) url = appendQuery(url, toWire(args.query) as QueryParams, { arrayFormat })
 
         const { body, contentType } = encodeBody(toWire(args.body), args.bodyType, arrayFormat)
@@ -209,7 +282,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
     async function sendOnce(
         prepared: PreparedRequest,
-        args: RequestOptions<unknown>,
+        args: SendArgs,
+        redirect?: 'manual' | 'follow',
     ): Promise<FetchResponse> {
         const authToken = prepared.withToken ? await resolveToken(options.token) : undefined
         const headers = buildHeaders({
@@ -224,6 +298,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
                 body: prepared.body,
                 signal: args.signal,
                 timeout: args.timeout,
+                ...(redirect === undefined ? {} : { redirect }),
+                ...(isReadableStream(prepared.body) ? { duplex: 'half' as const } : {}),
             })
         } catch (error) {
             // The caller's reason as it is, even one that is itself a request error.
@@ -277,13 +353,31 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         return args.parse ? args.parse.parse(data) : (data as T)
     }
 
+    /**
+     * For a 401 to a request that carried the token, asks `onUnauthorized`
+     * for a new one: true when the request should be sent again. Throws the
+     * 401 when `onUnauthorized` declines.
+     */
+    async function refreshedAfter(
+        response: FetchResponse,
+        withToken: boolean,
+        signal: AbortSignal | undefined,
+    ): Promise<boolean> {
+        if (response.status !== UNAUTHORIZED || !options.onUnauthorized || !withToken) return false
+        const error = await toStatusError(response, signal)
+        if (!(await options.onUnauthorized(error))) throw createError(error)
+        return true
+    }
+
     async function requestWithResponse<T>(args: RequestOptions<T>): Promise<ApiResponse<T>> {
-        const prepared = prepare(args)
+        const prepared = prepare(joinUrl(args.baseUrl ?? options.baseUrl, args.path), args)
         let response = await sendOnce(prepared, args)
 
-        if (response.status === UNAUTHORIZED && options.onUnauthorized && prepared.withToken) {
-            const error = await toStatusError(response, args.signal)
-            if (!(await options.onUnauthorized(error))) throw createError(error)
+        // A stream has been read, so there is nothing left to send again.
+        if (
+            !isReadableStream(prepared.body) &&
+            (await refreshedAfter(response, prepared.withToken, args.signal))
+        ) {
             response = await sendOnce(prepared, args)
         }
         if (!response.ok) throw createError(await toStatusError(response, args.signal))
@@ -299,10 +393,96 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         }
     }
 
+    /**
+     * Sends `first`, following its redirects. Returns the last response, and
+     * whether the token went with it.
+     */
+    async function sendFollowingRedirects(
+        first: PreparedRequest,
+        args: SendArgs,
+    ): Promise<{ response: FetchResponse; withToken: boolean }> {
+        let hop = first
+        for (let redirects = 0; ; redirects++) {
+            const response = await sendOnce(hop, args, 'manual')
+            // An opaque redirect: a browser hides where it leads, so let the
+            // browser follow it. The fetch standard has it drop the token at a
+            // change of origin. The response comes from wherever the redirect
+            // led, which can't be seen, so it isn't treated as one the token
+            // went to: a 401 from there isn't the token's to refresh.
+            if (response.status === 0) {
+                discardResponseBody(response)
+                return { response: await sendOnce(hop, args, 'follow'), withToken: false }
+            }
+            const next = redirectTarget(response, hop.url)
+            if (next === undefined) return { response, withToken: hop.withToken }
+
+            discardResponseBody(response)
+            if (redirects === MAX_REDIRECTS) {
+                throw createError(
+                    new ApiRequestError(`Too many redirects (more than ${MAX_REDIRECTS})`, {
+                        httpStatusCode: response.status,
+                        headers: response.headers,
+                    }),
+                )
+            }
+            // Once dropped, credentials stay dropped, even back on the first origin.
+            if (originOf(next) === originOf(hop.url)) {
+                hop = { ...hop, url: next }
+            } else {
+                hop = {
+                    ...hop,
+                    url: next,
+                    headers: withoutCredentials(hop.headers),
+                    withToken: false,
+                }
+            }
+        }
+    }
+
+    async function download(args: DownloadOptions): Promise<FetchResponse> {
+        const target =
+            args.url !== undefined ? args.url : joinUrl(args.baseUrl ?? options.baseUrl, args.path)
+        const prepared = prepare(target, { ...args, method: 'GET' })
+        let { response, withToken } = await sendFollowingRedirects(prepared, args)
+
+        if (await refreshedAfter(response, withToken, args.signal)) {
+            ;({ response } = await sendFollowingRedirects(prepared, args))
+        }
+        if (!response.ok) throw createError(await toStatusError(response, args.signal))
+        return response
+    }
+
     return {
         requestWithResponse,
         request: async (args) => (await requestWithResponse(args)).data,
+        download,
     }
+}
+
+/**
+ * Where a redirect leads, or `undefined` when the response isn't one this
+ * follows: not a redirect status, or no `Location` that resolves to an HTTP
+ * URL.
+ */
+function redirectTarget(response: FetchResponse, from: string): string | undefined {
+    if (!REDIRECT_STATUSES.includes(response.status)) return undefined
+    const location = response.headers.get('location')
+    if (!location) return undefined
+    let url: URL
+    try {
+        url = new URL(location, from)
+    } catch {
+        return undefined
+    }
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined
+}
+
+function withoutCredentials(headers: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(
+        Object.entries(headers).filter(
+            ([name]) => !CREDENTIAL_HEADERS.includes(name.toLowerCase()),
+        ),
+    )
 }
 
 function discardBody<T>(response: FetchResponse): T {
@@ -330,8 +510,9 @@ function encodeBody(
     body: unknown,
     bodyType: RequestOptions['bodyType'],
     arrayFormat: ArrayFormat,
-): { body?: string; contentType?: string } {
+): { body?: RequestBody; contentType?: string } {
     if (body === undefined) return {}
+    if (body instanceof MultipartBody) return { body: body.body, contentType: body.contentType }
     if (bodyType !== 'form') {
         return { body: JSON.stringify(body), contentType: 'application/json' }
     }
