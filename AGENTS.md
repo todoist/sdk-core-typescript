@@ -70,7 +70,7 @@ Fill in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) a
 
 Code every SDK needs in the same form, and nothing that names a product. An SDK's base URLs, endpoints, resource types, error codes and request headers stay in the SDK, and reach the core through options. When one SDK needs different behaviour, add an option or a hook, not a flag naming that SDK.
 
-The SDKs run in Node and are bundled for browsers, so code the root entry reaches must work in both. A Node-only import (`node:*`, `undici`, `fs`) belongs behind its own subpath, or behind an option the SDK fills in.
+The SDKs run in Node and are bundled for browsers, so code the root entry reaches must work in both. A Node-only import (`node:*`, `undici`, `fs`) belongs behind its own subpath, behind an option the SDK fills in, or behind a dynamic `import()` that only runs in Node, with the module mapped to `false` in `package.json#browser`, as the default transport loads undici. `src/browser-bundle.test.ts` fails when one reaches a browser bundle.
 
 Each runtime dependency added here becomes a dependency of every SDK and lands in their users' bundles. Prefer the platform (`fetch`, `URL`, `AbortSignal`) and say in the PR why a dependency is worth it.
 

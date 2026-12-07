@@ -123,7 +123,7 @@ export class ArgumentError extends Error {
 export type ErrorFactory = (error: ApiRequestError) => Error
 
 // Non-enumerable like the built-in `name` and `cause`, and writable so a subclass can set its own.
-function defineHiddenProperty(error: Error, key: 'name' | 'cause', value: unknown): void {
+export function defineHiddenProperty(error: Error, key: 'name' | 'cause', value: unknown): void {
     Object.defineProperty(error, key, {
         value,
         writable: true,
