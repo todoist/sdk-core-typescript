@@ -60,10 +60,6 @@ export type ApiMock = {
     getAllRequests(): CapturedRequest[]
 }
 
-// msw 3 renamed `onUnhandledRequest` to `onUnhandledFrame`. Each major ignores
-// the other's option, so setting both makes an unmocked request fail on either.
-const LISTEN_OPTIONS = { onUnhandledFrame: 'error', onUnhandledRequest: 'error' } as const
-
 const HANDLERS = {
     GET: http.get,
     POST: http.post,
@@ -91,7 +87,7 @@ export function setupApiMock(options: ApiMockOptions): ApiMock {
 
     beforeAll(() => {
         undoRouting = routeDefaultFetchToGlobal()
-        server.listen(LISTEN_OPTIONS)
+        server.listen({ onUnhandledFrame: 'error' })
     })
     afterEach(() => {
         server.resetHandlers()

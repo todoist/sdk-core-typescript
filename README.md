@@ -172,7 +172,7 @@ A response with an error status rejects with an `ApiRequestError` whose `respons
 
 ### Testing
 
-`@todoist/sdk-core/testing` is for an SDK's own tests. It imports [msw](https://mswjs.io) (2 or 3) and [vitest](https://vitest.dev) from the SDK's devDependencies. They are deliberately not peer dependencies: npm installs a peer of a production dependency in production, so declaring them would put both in the install of every app using the SDK.
+`@todoist/sdk-core/testing` is for an SDK's own tests. It imports [msw](https://mswjs.io) (3 or later) and [vitest](https://vitest.dev) from the SDK's devDependencies. They are deliberately not peer dependencies: npm installs a peer of a production dependency in production, so declaring them would put both in the install of every app using the SDK.
 
 `setupApiMock({ baseUrl })` starts an msw server for a test file, with vitest hooks around it. Call it once, at the top level of a test file or in a file listed in vitest's `setupFiles`, and export what it returns for the tests:
 
