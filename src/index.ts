@@ -53,6 +53,12 @@ export {
     type RequestIdPolicy,
     type ResolveRequestIdArgs,
 } from './request-id.js'
+export {
+    fromObsidianRequestUrl,
+    type ObsidianRequestUrl,
+    type ObsidianRequestUrlParam,
+    type ObsidianRequestUrlResponse,
+} from './obsidian.js'
 export { buildPath, encodePathSegment, joinUrl } from './url.js'
 export { TimeoutError, withTimeout } from './timeout.js'
 export { closeDefaultTransports, getDefaultFetch, type DefaultFetchOptions } from './transport.js'
