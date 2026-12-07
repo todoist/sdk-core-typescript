@@ -166,7 +166,7 @@ const NETWORK_ERROR_CODES = new Set([
  */
 const FETCH_FAILURE_MESSAGE = /fetch failed|failed to fetch|load failed/i
 
-function isTransportFailure(error: unknown): error is Error {
+export function isTransportFailure(error: unknown): error is Error {
     if (!(error instanceof Error)) return false
     if (
         (error.name === 'TypeError' && FETCH_FAILURE_MESSAGE.test(error.message)) ||
@@ -208,7 +208,7 @@ const REPORTED_CAUSE_LIMIT = 3
  * transport problem as the same `fetch failed` and puts the reason, such as
  * `ENOTFOUND` or a TLS failure, in `cause`, so the chain goes into the message.
  */
-function describeTransportFailure(error: Error, attempts: number): string {
+export function describeTransportFailure(error: Error, attempts: number): string {
     const causes = withCauses(error)
         .slice(1, REPORTED_CAUSE_LIMIT + 1)
         .map((cause) => {
