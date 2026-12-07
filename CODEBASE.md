@@ -6,7 +6,7 @@
 
 ## What this project is
 
-`@todoist/sdk-core` is a **shared TypeScript library** for the Doist TypeScript SDKs
+`@todoist/sdk-core` is a **shared TypeScript library** for the Todoist TypeScript SDKs
 (`@todoist/sdk`, `@todoist/comms-sdk`, `@todoist/twist-sdk`,
 `@todoist/automations-sdk`). It is **not an SDK**: it holds the plumbing each SDK would
 otherwise copy, and takes everything product-specific as options.

@@ -1,6 +1,6 @@
 # sdk-core-typescript
 
-Shared core for the Doist TypeScript SDKs (`@todoist/sdk`, `@todoist/comms-sdk`, `@todoist/twist-sdk`, `@todoist/automations-sdk`): the plumbing each SDK carries its own copy of today, such as the HTTP transport, authentication, error types and case conversion. Published as `@todoist/sdk-core`. TypeScript, ESM-only, Node ≥ 24.
+Shared core for the Todoist TypeScript SDKs (`@todoist/sdk`, `@todoist/comms-sdk`, `@todoist/twist-sdk`, `@todoist/automations-sdk`): the plumbing each SDK carries its own copy of today, such as the HTTP transport, authentication, error types and case conversion. Published as `@todoist/sdk-core`. TypeScript, ESM-only, Node ≥ 24.
 
 > For where things are, read [`CODEBASE.md`](./CODEBASE.md). This file covers the _rules_.
 

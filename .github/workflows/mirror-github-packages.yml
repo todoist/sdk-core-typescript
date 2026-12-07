@@ -1,7 +1,7 @@
 name: Mirror to GitHub Packages
 
 # Publishes a version npm already has to GitHub Packages too, as the same tarball. Projects that
-# read the @todoist scope from GitHub Packages, where Doist's private @todoist packages are, can
+# read the @todoist scope from GitHub Packages, where Todoist's private @todoist packages are, can
 # then install this one from there: npm reads a whole scope from one registry. The release workflow
 # publishes each new release there itself; this is for a version it missed, such as one whose
 # release run failed after npm had it.

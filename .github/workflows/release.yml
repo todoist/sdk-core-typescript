@@ -93,7 +93,7 @@ jobs:
                   # already ran every check, so the release's tag push skips them.
                   LEFTHOOK: '0'
 
-            # Projects that read the @todoist scope from GitHub Packages, where Doist's private
+            # Projects that read the @todoist scope from GitHub Packages, where Todoist's private
             # @todoist packages are, install this one from there too: npm reads a whole scope from
             # one registry, and the SDKs that depend on this package are installed that way. This
             # publishes the tarball @semantic-release/npm packed for the release.
