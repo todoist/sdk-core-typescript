@@ -6,14 +6,18 @@ import { rolldown } from 'rolldown'
 const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 describe('browser bundle', () => {
-    it('bundles the root entry for the browser, leaving undici out', async () => {
+    it.each([
+        // The default fetch is still exported, so undici was left out rather than the transport.
+        ['root', 'src/index.ts', 'getDefaultFetch'],
+        ['./oauth', 'src/oauth/index.ts', 'createOAuthClient'],
+    ])('bundles the %s entry for the browser, leaving undici out', async (_, input, exported) => {
         // Without the `browser` field, undici's files end up in the bundle, and
         // its `node:` imports can't be resolved for a browser, so a consumer's
         // bundler fails the build on them.
         const unresolvedImports: string[] = []
         const bundle = await rolldown({
             cwd: PACKAGE_ROOT,
-            input: 'src/index.ts',
+            input,
             platform: 'browser',
             resolve: { extensionAlias: { '.js': ['.ts', '.js'] } },
             onLog(_level, log) {
@@ -28,7 +32,6 @@ describe('browser bundle', () => {
         const modules = output.flatMap((file) => (file.type === 'chunk' ? file.moduleIds : []))
         expect(unresolvedImports).toEqual([])
         expect(modules.filter((id) => id.includes('/node_modules/undici/'))).toEqual([])
-        // The default fetch is still exported, so undici was left out rather than the transport.
-        expect(output[0].exports).toContain('getDefaultFetch')
+        expect(output[0].exports).toContain(exported)
     })
 })
