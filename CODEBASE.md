@@ -1,0 +1,63 @@
+# CODEBASE.md: repo map
+
+> **Purpose:** a short orientation file so agents (and humans) can navigate this repo without
+> exploring. Describes _what is where_; `AGENTS.md` describes _how to change things_. Update when
+> structure shifts, not on every new file.
+
+## What this project is
+
+`@todoist/sdk-core` is a **shared TypeScript library** for the Doist TypeScript SDKs
+(`@todoist/sdk`, `@todoist/comms-sdk`, `@todoist/twist-sdk`,
+`@todoist/automations-sdk`). It is **not an SDK**: it holds the plumbing each SDK would
+otherwise copy, and takes everything product-specific as options.
+
+ESM-only · Node ≥ 24 and browser bundles · vitest · oxlint + oxfmt · semantic-release.
+
+The package is new: the root entry exports nothing yet.
+
+## Top-level layout
+
+```
+/
+├─ src/                   # All source. See tree below.
+├─ dist/                  # Build output (tsc). Never edit.
+├─ .agents/
+│  ├─ skills/             # Skills for agents working on this repo (verify, fix-bug,
+│  │                      # build-feature, refactor, write-tests, learn, review-changes)
+│  ├─ checks/             # Review checks reviewers and Doistbot apply (AGENTS.md links them)
+│  └─ scripts/            # Agent tooling (verify, git hook branch guard, review worktree,
+│                         # end-of-turn gate) and its tests. Never shipped (not in `files`)
+├─ .claude/skills/        # Links to .agents/skills/, where Claude Code finds them
+├─ .claude/settings.json  # End-of-turn gate hooks (.codex/hooks.json for Codex)
+├─ docs/agents.md         # How the agent tooling fits together
+├─ AGENTS.md              # Prescriptive rules (what belongs here, code style, README upkeep)
+├─ CODEBASE.md            # This file: descriptive map
+├─ CLAUDE.md              # Imports AGENTS.md for Claude Code; nothing else
+├─ README.md              # Public API docs
+├─ tsconfig.json          # Includes src + tests (type-check, IDE)
+├─ tsconfig.build.json    # Excludes *.test.ts (build/dev)
+├─ vitest.config.ts       # { globals, root: 'src', include: ['**/*.test.ts'] }
+├─ lefthook.yml           # Git hooks: branch guard; pre-commit lint, format, types; pre-push tests
+└─ release.config.js      # semantic-release config
+```
+
+## Public API surface (`package.json#exports`)
+
+| Subpath    | Provides    |
+| ---------- | ----------- |
+| `.` (root) | Nothing yet |
+
+## `src/` tree
+
+```
+src/
+└─ index.ts               # Root barrel (the `.` export)
+```
+
+## CI
+
+- `lint.yml`: type check, oxlint and oxfmt on pull requests.
+- `test.yml`: build and tests on Node 24 and 26, on pull requests and before each release.
+- `check-semantic-pull-request.yml`: the PR title follows Conventional Commits.
+- `release.yml`: semantic-release; publishes to npm with provenance and tags the release.
+- `issue-automation.yml`: adds new issues to the org's project board.
