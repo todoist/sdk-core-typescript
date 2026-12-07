@@ -141,16 +141,21 @@ describe('createOAuthClient', () => {
         })
 
         it('rejects a successful response that carries no access token', async () => {
-            const { fetch } = stubFetch(Response.json({ token_type: 'Bearer' }))
+            const { fetch } = stubFetch(
+                Response.json({ token_type: 'Bearer', refresh_token: 'refresh-1' }),
+            )
 
-            await expect(
-                createClient(fetch).exchangeCode({ clientId: 'c1', code: 'code-1' }),
-            ).rejects.toMatchObject({
+            const error = await createClient(fetch)
+                .exchangeCode({ clientId: 'c1', code: 'code-1' })
+                .catch((caught: unknown) => caught)
+
+            expect(error).toMatchObject({
                 name: 'ExampleRequestError',
                 message: 'The token response carried no access token',
                 httpStatusCode: 200,
-                responseData: { token_type: 'Bearer' },
             })
+            // The body can hold a refresh token, which isn't kept where the error might be logged.
+            expect((error as ExampleRequestError).responseData).toBeUndefined()
         })
 
         it.each([
@@ -377,28 +382,37 @@ describe('createOAuthClient', () => {
         it('turns an expiry into a date, and leaves out what the server did not send', async () => {
             const { fetch } = stubFetch(
                 Response.json({ client_id: 'c1', client_secret_expires_at: 1_767_225_600 }),
+                Response.json({ client_id: 'c2', scope: '' }),
             )
+            const client = createClient(fetch)
 
-            const registration = await createClient(fetch).registerClient({
-                redirectUris: ['https://example.com/callback'],
-            })
+            const args = { redirectUris: ['https://example.com/callback'] }
 
-            expect(registration).toEqual({
+            await expect(client.registerClient(args)).resolves.toStrictEqual({
                 clientId: 'c1',
                 clientSecretExpiresAt: new Date('2026-01-01T00:00:00Z'),
+            })
+            await expect(client.registerClient(args)).resolves.toStrictEqual({
+                clientId: 'c2',
+                scope: [],
             })
         })
 
         it('rejects a registration that carries no client id', async () => {
-            const { fetch } = stubFetch(Response.json({ client_name: 'Example' }, { status: 201 }))
+            const { fetch } = stubFetch(
+                Response.json({ client_secret: 'secret-1' }, { status: 201 }),
+            )
 
-            await expect(
-                createClient(fetch).registerClient({ redirectUris: ['https://example.com/cb'] }),
-            ).rejects.toMatchObject({
+            const error = await createClient(fetch)
+                .registerClient({ redirectUris: ['https://example.com/cb'] })
+                .catch((caught: unknown) => caught)
+
+            expect(error).toMatchObject({
                 name: 'ExampleRequestError',
                 message: 'The registration response carried no client_id',
                 httpStatusCode: 201,
             })
+            expect((error as ExampleRequestError).responseData).toBeUndefined()
         })
     })
 })

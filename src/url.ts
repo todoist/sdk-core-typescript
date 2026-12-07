@@ -51,3 +51,11 @@ export function joinUrl(baseUrl: string, path: string): string {
     const relative = path.replace(/^\/+/, '')
     return relative === '' ? base : `${base}/${relative}`
 }
+
+/**
+ * An endpoint as a full URL: an `http:` or `https:` URL as it is, and a path
+ * joined onto `baseUrl` with {@link joinUrl}.
+ */
+export function resolveEndpoint(baseUrl: string, endpoint: string): string {
+    return /^https?:\/\//i.test(endpoint) ? endpoint : joinUrl(baseUrl, endpoint)
+}

@@ -3,7 +3,7 @@ import { createApiClient } from '../client.js'
 import { ApiRequestError, ArgumentError, NetworkError, type ErrorFactory } from '../errors.js'
 import type { Fetch } from '../fetch.js'
 import { getDefaultFetch } from '../transport.js'
-import { joinUrl } from '../url.js'
+import { resolveEndpoint } from '../url.js'
 import { toBase64 } from './pkce.js'
 
 /**
@@ -193,7 +193,7 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
         if (endpoint === undefined) {
             throw new ArgumentError(`The OAuth client has no ${name} endpoint`)
         }
-        return /^https?:\/\//i.test(endpoint) ? endpoint : joinUrl(options.baseUrl, endpoint)
+        return resolveEndpoint(options.baseUrl, endpoint)
     }
 
     async function post(
@@ -226,11 +226,15 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
         }
     }
 
+    /**
+     * The error for a successful response without the field that makes it
+     * one. Its body isn't kept as `responseData`: it can hold a refresh token
+     * or a client secret, which would end up wherever the error is logged.
+     */
     function missingField(message: string, response: PostResult): Error {
         return createError(
             new ApiRequestError(message, {
                 httpStatusCode: response.status,
-                responseData: response.data,
                 headers: response.headers,
             }),
         )
@@ -336,14 +340,17 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
                 clientSecretExpiresAt,
                 ...rest
             } = camelCaseKeys(data) as Record<string, unknown>
+            // Set only when the server sent them, so a field it left out stays absent.
+            const registration: Record<string, unknown> = rest
+            if (typeof grantedScope === 'string') {
+                registration.scope = grantedScope.split(' ').filter((code) => code !== '')
+            }
+            const issuedAt = toDate(clientIdIssuedAt)
+            if (issuedAt) registration.clientIdIssuedAt = issuedAt
+            const expiresAt = clientSecretExpiresAt === 0 ? null : toDate(clientSecretExpiresAt)
+            if (expiresAt !== undefined) registration.clientSecretExpiresAt = expiresAt
             // `client_id` was checked above.
-            return {
-                ...rest,
-                scope: typeof grantedScope === 'string' ? grantedScope.split(' ') : undefined,
-                clientIdIssuedAt: toDate(clientIdIssuedAt),
-                clientSecretExpiresAt:
-                    clientSecretExpiresAt === 0 ? null : toDate(clientSecretExpiresAt),
-            } as ClientRegistration
+            return registration as ClientRegistration
         },
     }
 }
