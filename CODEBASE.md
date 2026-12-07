@@ -60,4 +60,3 @@ src/
 - `test.yml`: build and tests on Node 24 and 26, on pull requests and before each release.
 - `check-semantic-pull-request.yml`: the PR title follows Conventional Commits.
 - `release.yml`: semantic-release; publishes to npm with provenance and tags the release.
-- `issue-automation.yml`: adds new issues to the org's project board.
