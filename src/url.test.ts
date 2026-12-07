@@ -1,5 +1,5 @@
 import { ArgumentError } from './errors.js'
-import { buildPath, encodePathSegment, joinUrl } from './url.js'
+import { buildPath, encodePathSegment, joinUrl, resolveEndpoint } from './url.js'
 
 describe('encodePathSegment', () => {
     it.each([
@@ -52,5 +52,16 @@ describe('joinUrl', () => {
         expect(joinUrl('https://example.com/api', 'https://elsewhere.example.com/x')).toBe(
             'https://example.com/api/https://elsewhere.example.com/x',
         )
+    })
+})
+
+describe('resolveEndpoint', () => {
+    it.each([
+        ['oauth/token/', 'https://example.com/oauth/token/'],
+        ['/oauth/token', 'https://example.com/oauth/token'],
+        ['https://api.example.com/revoke/?v=1', 'https://api.example.com/revoke/?v=1'],
+        ['HTTP://api.example.com/revoke', 'HTTP://api.example.com/revoke'],
+    ])('resolves %s', (endpoint, expected) => {
+        expect(resolveEndpoint('https://example.com/', endpoint)).toBe(expected)
     })
 })

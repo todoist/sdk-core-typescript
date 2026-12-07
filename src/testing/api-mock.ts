@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll } from 'vitest'
 import { readResponseBody } from '../fetch.js'
 import type { HttpMethod } from '../request-id.js'
 import { routeDefaultFetchToGlobal } from '../transport.js'
-import { joinUrl } from '../url.js'
+import { resolveEndpoint } from '../url.js'
 
 export type ApiMockOptions = {
     /** The base URL an `endpoint` path is joined to. */
@@ -111,7 +111,7 @@ export function setupApiMock(options: ApiMockOptions): ApiMock {
         data,
         headers,
     }: MockApiResponseOptions): void {
-        const url = /^https?:\/\//i.test(endpoint) ? endpoint : joinUrl(options.baseUrl, endpoint)
+        const url = resolveEndpoint(options.baseUrl, endpoint)
         server.use(
             HANDLERS[method](url, async ({ request }) => {
                 await captureRequest(request)

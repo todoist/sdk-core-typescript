@@ -21,7 +21,7 @@ You won't usually install it yourself: the SDKs depend on it.
 
 ## API
 
-Everything is exported from the package root, and works in Node and in browser bundles, apart from `@todoist/sdk-core/testing` (see Testing), which is for the SDKs' own tests. The package depends on [undici](https://github.com/nodejs/undici), which it loads only in Node: its `browser` field keeps undici out of browser bundles.
+Everything is exported from the package root, and works in Node and in browser bundles, apart from two subpaths: `@todoist/sdk-core/oauth` (see OAuth), which works everywhere too, and `@todoist/sdk-core/testing` (see Testing), which is for the SDKs' own tests. The package depends on [undici](https://github.com/nodejs/undici), which it loads only in Node: its `browser` field keeps undici out of browser bundles.
 
 ### Errors
 
@@ -198,6 +198,43 @@ The body is a `Blob`, or a stream when the file is one, rather than a `FormData`
 `client.download(options)` sends a `GET` for a file and resolves to the successful response unread, to read with `arrayBuffer()`, `text()` or `body`. Read or cancel it, since the timeout runs until the body has been read, and give a large file a longer `timeout`. It takes a `path` (and optionally a `baseUrl`) or a full `url`, used as it is, such as a file URL the API returned, plus `query`, `headers`, `signal`, `requestId`, `timeout` and `auth`, as a request does.
 
 Redirects are followed by the client rather than the fetch, at most 5, so at the first redirect to another origin, such as a file server handing over to a CDN, the token is dropped, along with any `Authorization`, `Cookie` or `Proxy-Authorization` header. That needs a fetch that honours `redirect: 'manual'`, as `fetch` does; one that follows redirects itself decides what it sends on, and Obsidian's `requestUrl` is one. A browser hides where a redirect leads, so there the browser follows it and drops the credentials itself, as the fetch standard requires, and a 401 from where it led isn't passed to `onUnauthorized`. An error status, or a sixth redirect, rejects with an `ApiRequestError` through `createError`, and a 401 from a URL the token went to goes through `onUnauthorized` as a request's does.
+
+### OAuth
+
+`@todoist/sdk-core/oauth` has the OAuth 2.0 client side of an SDK's authentication: the protocol, with the product's details (the authorization server, its endpoints, the scopes, the default `resource`) passed in by the SDK.
+
+```ts
+import { createOAuthClient, generatePkce, generateState } from '@todoist/sdk-core/oauth'
+
+const oauth = createOAuthClient({
+    baseUrl: 'https://auth.example.com',
+    endpoints: {
+        authorize: 'oauth/authorize',
+        token: 'oauth/access_token',
+        revoke: 'https://api.example.com/oauth/revoke',
+        registration: 'oauth/register',
+    },
+    bodyType: 'json',
+    createError: toExampleError,
+})
+
+const state = generateState()
+const { codeVerifier, codeChallenge } = await generatePkce()
+const url = oauth.getAuthorizationUrl({ clientId, scopes, state, redirectUri, codeChallenge })
+// ...and once the user is redirected back with a code:
+const token = await oauth.exchangeCode({ clientId, code, redirectUri, codeVerifier })
+```
+
+Client options: `baseUrl` and `endpoints`, each endpoint a path joined onto `baseUrl` or a full URL for one on another host (a method whose endpoint is missing throws an `ArgumentError`), plus `fetch`, `timeout` and `createError` as for the API client. `bodyType` is how the token and revoke endpoints get their parameters: `form` (the default, as the RFCs describe) or `json`.
+
+- `getAuthorizationUrl({ clientId, scopes, scopeSeparator, state, redirectUri, resource, codeChallenge })` builds the URL that starts the authorization code flow, with `response_type=code` and every parameter URL-encoded. Scopes are joined with spaces unless `scopeSeparator` is `,`. `resource` is an [RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707) resource indicator, and `codeChallenge` adds `code_challenge_method=S256`.
+- `exchangeCode({ clientId, clientSecret, code, redirectUri, codeVerifier, resource })` and `refreshToken({ clientId, clientSecret, refreshToken, resource })` send the `authorization_code` and `refresh_token` grants, and resolve to `{ accessToken, tokenType, expiresIn, refreshToken, scope }`. A successful response without an access token rejects too, without its body as `responseData`, since that can hold a refresh token; so does a registration without a `client_id`.
+- `revokeToken({ clientId, clientSecret, token, tokenTypeHint })` revokes a token ([RFC 7009](https://datatracker.ietf.org/doc/html/rfc7009)), with the client's credentials in an `Authorization: Basic` header built without `Buffer`, so it works in browsers too. A public client, with no `clientSecret`, sends `client_id` in the body instead.
+- `registerClient({ redirectUris, clientName, scope, tokenEndpointAuthMethod, ... })` registers a client ([RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591)), always as JSON. The registration comes back camelCased, with `scope` split into a list, `clientIdIssuedAt` and `clientSecretExpiresAt` as dates, and a `clientSecretExpiresAt` of `0` as `null`, for a secret that never expires. Every other field the server sent, such as `registrationAccessToken`, is kept.
+
+Each method that sends a request takes a `signal`, and none is retried: an authorization code works once, and a server may rotate a refresh token on first use. Nor is a redirect followed, since it would send the body, client secret and tokens included, wherever it led: it rejects like an error status, saying the endpoint redirected. An endpoint is requested exactly as configured, a trailing slash included. An error status rejects with an `ApiRequestError` whose message is the server's `error_description`, else its `error`, else `Request failed with status N`, and whose `responseData` is the body as the server sent it. A request that got no response rejects with a `NetworkError`. Both go through `createError`.
+
+`generateState()` returns a random `state` (16 bytes as hex). `generatePkce()` resolves to a PKCE `{ codeVerifier, codeChallenge }` ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)): a 64-character base64url verifier and its S256 challenge, which `createCodeChallenge(codeVerifier)` derives on its own. They use Web Crypto, which a browser only offers to a page served over HTTPS or from `localhost`.
 
 ### Testing
 
