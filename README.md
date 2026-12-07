@@ -4,7 +4,7 @@ Shared core for the Doist TypeScript SDKs: [`@todoist/sdk`](https://github.com/t
 
 Each of those SDKs carries its own copy of much the same plumbing today, such as the HTTP transport, authentication, error types and case conversion. This package is where that code moves, so a fix made once reaches every SDK. Anything specific to one product (base URLs, endpoints, resource types, error codes) stays in its SDK and reaches the core through options.
 
-> **Status:** in progress, and not published yet. The SDKs don't use it so far.
+> **Status:** in progress. The SDKs don't use it so far.
 
 ## Requirements
 
