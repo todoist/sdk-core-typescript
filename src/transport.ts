@@ -20,6 +20,10 @@ type NodeTransport = {
 // so their requests share a connection pool.
 const transports = new Map<number | undefined, Promise<NodeTransport>>()
 
+// How many callers have routed the default fetch to the global `fetch`. A count
+// rather than a flag, so one caller undoing its routing leaves another's in place.
+let globalFetchRoutes = 0
+
 /**
  * The fetch the core uses when an SDK isn't given one.
  *
@@ -31,7 +35,7 @@ const transports = new Map<number | undefined, Promise<NodeTransport>>()
 export function getDefaultFetch(options: DefaultFetchOptions = {}): Fetch {
     const { keepAliveTimeout } = options
     return async (url, init) => {
-        if (!isNodeEnvironment()) return globalThis.fetch(url, init)
+        if (globalFetchRoutes > 0 || !isNodeEnvironment()) return globalThis.fetch(url, init)
         const transport = await getNodeTransport(keepAliveTimeout)
         return transport.fetch(url, init)
     }
@@ -52,6 +56,21 @@ export async function closeDefaultTransports(): Promise<void> {
             ),
         ),
     )
+}
+
+/**
+ * Sends the default fetch's requests through the global `fetch` in Node too,
+ * instead of undici's own, until the returned function is called. Request
+ * mocks such as msw, and spies on `globalThis.fetch`, only see the global one.
+ */
+export function routeDefaultFetchToGlobal(): () => void {
+    globalFetchRoutes += 1
+    let routed = true
+    return () => {
+        if (!routed) return
+        routed = false
+        globalFetchRoutes -= 1
+    }
 }
 
 function getNodeTransport(keepAliveTimeout: number | undefined): Promise<NodeTransport> {

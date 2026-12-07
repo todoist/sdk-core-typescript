@@ -9,6 +9,10 @@
         ".": {
             "types": "./dist/index.d.ts",
             "import": "./dist/index.js"
+        },
+        "./testing": {
+            "types": "./dist/testing/index.d.ts",
+            "import": "./dist/testing/index.js"
         }
     },
     "browser": {
@@ -57,6 +61,7 @@
         "@types/node": "25.9.12",
         "conventional-changelog-conventionalcommits": "9.3.1",
         "lefthook": "2.2.4",
+        "msw": "3.0.8",
         "oxfmt": "0.80.0",
         "oxlint": "1.95.0",
         "rolldown": "1.3.4",

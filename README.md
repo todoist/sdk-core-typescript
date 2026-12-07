@@ -21,7 +21,7 @@ You won't usually install it yourself: the SDKs depend on it.
 
 ## API
 
-Everything is exported from the package root, and works in Node and in browser bundles. The package depends on [undici](https://github.com/nodejs/undici), which it loads only in Node: its `browser` field keeps undici out of browser bundles.
+Everything is exported from the package root, and works in Node and in browser bundles, apart from `@todoist/sdk-core/testing` (see Testing), which is for the SDKs' own tests. The package depends on [undici](https://github.com/nodejs/undici), which it loads only in Node: its `browser` field keeps undici out of browser bundles.
 
 ### Errors
 
@@ -169,6 +169,41 @@ Headers are merged in this order, each overriding the ones before, whatever thei
 `request(options)` resolves to the data: the parsed JSON body, its text when it isn't JSON, or `undefined` when it is empty. `requestWithResponse(options)` resolves to `{ data, status, headers, requestId, traceId }`, where `requestId` is the response's `X-Request-Id` or else the one sent, and `traceId` the response's `X-Trace-Id`.
 
 A response with an error status rejects with an `ApiRequestError` whose `responseData` is the body as the API sent it, unconverted (`undefined` when it couldn't be read). A request that got no response, or a successful response whose body stopped arriving, rejects with a `NetworkError`. Both go through `createError`. Aborting `signal` rejects with its reason, and errors from `parse`, `token` and `onUnauthorized`, or from the fetch for any other reason, are thrown as they are.
+
+### Testing
+
+`@todoist/sdk-core/testing` is for an SDK's own tests. It imports [msw](https://mswjs.io) (2 or 3) and [vitest](https://vitest.dev) from the SDK's devDependencies. They are deliberately not peer dependencies: npm installs a peer of a production dependency in production, so declaring them would put both in the install of every app using the SDK.
+
+`setupApiMock({ baseUrl })` starts an msw server for a test file, with vitest hooks around it. Call it once, at the top level of a test file or in a file listed in vitest's `setupFiles`, and export what it returns for the tests:
+
+```ts
+// src/test-utils/api-mock.ts, listed in setupFiles
+import { setupApiMock } from '@todoist/sdk-core/testing'
+
+export const {
+    server,
+    mockApiResponse,
+    mockApiError,
+    captureRequest,
+    getLastRequest,
+    getAllRequests,
+} = setupApiMock({ baseUrl: 'https://api.example.com/api/v1' })
+```
+
+```ts
+mockApiResponse({ method: 'POST', endpoint: '/tasks', data: { id: '1' } })
+await api.addTask({ content: 'Buy milk' })
+expect(getLastRequest().body).toEqual({ content: 'Buy milk' })
+```
+
+- Before the first test, the default fetch is routed to the global `fetch`, and the server starts. In Node the default fetch otherwise sends requests through undici's own `fetch`, which msw doesn't see.
+- A request no handler matches fails: msw logs it, and the request rejects.
+- `mockApiResponse({ method, endpoint, status, data, headers })` answers requests to `endpoint`, a path joined to `baseUrl` or a full URL (msw's `:param` and `*` work in both), with `data` as JSON, or with an empty body when there is no `data`. `method` defaults to `GET` and `status` to 200. `mockApiError` is the same with a required `status`.
+- `captureRequest(request)` records a request that a handler of your own (`server.use(...)`) received. It reads the body from a copy, so call it before the handler reads the body itself, and await it before responding.
+- `getAllRequests()` returns the requests captured in the current test, oldest first, as `{ method, url, headers, body }`: lowercase header names, and the body parsed as JSON, as text, or `undefined` when there is none. `getLastRequest()` returns the latest, and throws when there is none.
+- After each test, the handlers added during it, `server.use` ones included, are removed and the captured requests forgotten. After the last test the server stops and the routing is undone.
+
+`routeDefaultFetchToGlobal()` does the routing on its own, for tests that stub `globalThis.fetch` rather than use msw. It returns a function that undoes it.
 
 ## Development
 
