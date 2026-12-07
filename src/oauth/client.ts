@@ -2,6 +2,7 @@ import { camelCaseKeys, snakeCaseKeys } from '../case-conversion.js'
 import { createApiClient } from '../client.js'
 import { ApiRequestError, ArgumentError, NetworkError, type ErrorFactory } from '../errors.js'
 import type { Fetch } from '../fetch.js'
+import { getDefaultFetch } from '../transport.js'
 import { joinUrl } from '../url.js'
 import { toBase64 } from './pkce.js'
 
@@ -80,7 +81,11 @@ export type RefreshTokenArgs = {
 
 export type RevokeTokenArgs = {
     clientId: string
-    clientSecret: string
+    /**
+     * Sent with `clientId` in an `Authorization: Basic` header. Left out for a
+     * public client, which sends `client_id` in the body instead.
+     */
+    clientSecret?: string
     /** The access or refresh token to revoke. */
     token: string
     /** Which kind of token `token` is. Left out unless set. */
@@ -120,6 +125,7 @@ export type ClientRegistrationArgs = {
  * kept, camelCased too.
  */
 export type ClientRegistration = {
+    [field: string]: unknown
     clientId: string
     clientSecret?: string
     clientName?: string
@@ -133,6 +139,9 @@ export type ClientRegistration = {
     clientIdIssuedAt?: Date
     /** `null` when the secret never expires. Absent when no secret was issued. */
     clientSecretExpiresAt?: Date | null
+    /** For reading or changing the registration later ({@link https://datatracker.ietf.org/doc/html/rfc7592 RFC 7592}). */
+    registrationAccessToken?: string
+    registrationClientUri?: string
 }
 
 export type OAuthClient = {
@@ -150,13 +159,17 @@ export type OAuthClient = {
 
 type Body = Record<string, unknown>
 
+type PostResult = { data: unknown; status: number; headers: Headers }
+
 /**
  * A client for one authorization server's OAuth 2.0 endpoints. The product's
  * own details (the server, its endpoints, the scopes, the default `resource`)
  * come from the SDK.
  *
  * No request is retried: an authorization code works once, and a server may
- * rotate a refresh token on first use.
+ * rotate a refresh token on first use. Nor is a redirect followed, as it
+ * would send the body, client secret and tokens included, wherever it led: a
+ * redirect rejects like an error status.
  *
  * An error status rejects with an `ApiRequestError` whose message is the
  * server's `error_description`, else its `error`, else `Request failed with
@@ -164,9 +177,10 @@ type Body = Record<string, unknown>
  * through `createError`. Aborting `signal` rejects with the signal's reason.
  */
 export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
+    const fetch = options.fetch ?? getDefaultFetch()
     const api = createApiClient({
         baseUrl: options.baseUrl,
-        fetch: options.fetch,
+        fetch: (url, init) => fetch(url, { ...init, redirect: 'manual' }),
         timeout: options.timeout,
         retry: false,
         defaultHeaders: { Accept: 'application/json' },
@@ -189,23 +203,37 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
             bodyType: 'json' | 'form'
             headers?: Record<string, string>
             signal?: AbortSignal
+            ignoreResponseBody?: boolean
         },
-    ): Promise<{ data: unknown; status: number; headers: Headers }> {
-        const url = endpointUrl(endpoint)
+    ): Promise<PostResult> {
+        // Split at the origin rather than passed whole as the base URL, which
+        // would lose a trailing slash the endpoint is configured with.
+        const url = new URL(endpointUrl(endpoint))
         try {
             return await api.requestWithResponse({
                 method: 'POST',
-                baseUrl: url,
-                path: '',
+                baseUrl: url.origin,
+                path: `${url.pathname}${url.search}`,
                 body,
                 bodyType: args.bodyType,
                 headers: args.headers,
                 signal: args.signal,
+                ignoreResponseBody: args.ignoreResponseBody,
             })
         } catch (error) {
-            if (args.signal?.aborted || !(error instanceof ApiRequestError)) throw error
-            throw createError(error instanceof NetworkError ? error : withServerMessage(error))
+            if (error === args.signal?.reason || !(error instanceof ApiRequestError)) throw error
+            throw createError(error instanceof NetworkError ? error : describe(error, endpoint))
         }
+    }
+
+    function missingField(message: string, response: PostResult): Error {
+        return createError(
+            new ApiRequestError(message, {
+                httpStatusCode: response.status,
+                responseData: response.data,
+                headers: response.headers,
+            }),
+        )
     }
 
     async function requestToken(body: Body, signal: AbortSignal | undefined): Promise<OAuthToken> {
@@ -213,13 +241,7 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
         const data = asRecord(response.data)
         const accessToken = optionalString(data?.access_token)
         if (accessToken === undefined) {
-            throw createError(
-                new ApiRequestError('The token response carried no access token', {
-                    httpStatusCode: response.status,
-                    responseData: response.data,
-                    headers: response.headers,
-                }),
-            )
+            throw missingField('The token response carried no access token', response)
         }
         return {
             accessToken,
@@ -275,20 +297,26 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
             ),
 
         async revokeToken(args) {
+            const body = { token: args.token, token_type_hint: args.tokenTypeHint }
+            if (args.clientSecret === undefined) {
+                await post(
+                    'revoke',
+                    { ...body, client_id: args.clientId },
+                    { bodyType, signal: args.signal, ignoreResponseBody: true },
+                )
+                return
+            }
             // The credentials are joined as they are rather than form-encoded
             // first, which is what the servers the SDKs use decode.
             const credentials = toBase64(
                 new TextEncoder().encode(`${args.clientId}:${args.clientSecret}`),
             )
-            await post(
-                'revoke',
-                { token: args.token, token_type_hint: args.tokenTypeHint },
-                {
-                    bodyType,
-                    headers: { Authorization: `Basic ${credentials}` },
-                    signal: args.signal,
-                },
-            )
+            await post('revoke', body, {
+                bodyType,
+                headers: { Authorization: `Basic ${credentials}` },
+                signal: args.signal,
+                ignoreResponseBody: true,
+            })
         },
 
         async registerClient(args) {
@@ -300,13 +328,7 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
             )
             const data = asRecord(response.data)
             if (optionalString(data?.client_id) === undefined) {
-                throw createError(
-                    new ApiRequestError('The registration response carried no client_id', {
-                        httpStatusCode: response.status,
-                        responseData: response.data,
-                        headers: response.headers,
-                    }),
-                )
+                throw missingField('The registration response carried no client_id', response)
             }
             const {
                 scope: grantedScope,
@@ -314,21 +336,30 @@ export function createOAuthClient(options: OAuthClientOptions): OAuthClient {
                 clientSecretExpiresAt,
                 ...rest
             } = camelCaseKeys(data) as Record<string, unknown>
+            // `client_id` was checked above.
             return {
-                ...(rest as Omit<ClientRegistration, 'scope'>),
+                ...rest,
                 scope: typeof grantedScope === 'string' ? grantedScope.split(' ') : undefined,
                 clientIdIssuedAt: toDate(clientIdIssuedAt),
                 clientSecretExpiresAt:
                     clientSecretExpiresAt === 0 ? null : toDate(clientSecretExpiresAt),
-            }
+            } as ClientRegistration
         },
     }
 }
 
-/** The error with the server's own description of what went wrong, when it gave one. */
-function withServerMessage(error: ApiRequestError): ApiRequestError {
+/**
+ * The error with the server's own description of what went wrong, when it gave
+ * one, or saying the request was redirected.
+ */
+function describe(error: ApiRequestError, endpoint: keyof OAuthEndpoints): ApiRequestError {
+    const status = error.httpStatusCode ?? 200
+    // A browser hides a redirect behind status 0.
+    const redirected = status === 0 || (status >= 300 && status < 400)
     const data = asRecord(error.responseData)
-    const message = optionalString(data?.error_description) ?? optionalString(data?.error)
+    const message = redirected
+        ? `The ${endpoint} endpoint redirected the request, which isn't followed`
+        : (optionalString(data?.error_description) ?? optionalString(data?.error))
     if (message === undefined) return error
     return new ApiRequestError(message, {
         httpStatusCode: error.httpStatusCode,

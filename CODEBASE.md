@@ -68,6 +68,7 @@ src/
 ├─ retry.ts               # withRetry (network failures, idempotent writes, opt-in statuses), isNetworkError
 ├─ client.ts              # createApiClient: composes the modules above into one API's client; downloads follow redirects
 ├─ browser-bundle.test.ts # Bundles the root and ./oauth entries for the browser (rolldown): no undici
+├─ test-support/          # Helpers shared by the tests (stub fetch, example SDK error); not built
 ├─ oauth/                 # ./oauth subpath
 │  ├─ index.ts            # ./oauth barrel
 │  ├─ client.ts           # createOAuthClient: authorization URL, token, revoke and registration endpoints

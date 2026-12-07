@@ -1,43 +1,13 @@
 import { createApiClient, type ApiClientOptions } from './client.js'
-import { ApiRequestError, ArgumentError, NetworkError, type ErrorFactory } from './errors.js'
-import type { Fetch, FetchInit } from './fetch.js'
+import { ApiRequestError, ArgumentError, NetworkError } from './errors.js'
+import type { Fetch } from './fetch.js'
 import { createMultipartBody, toFilePart } from './multipart.js'
-
-type Call = { url: string; init: FetchInit }
-
-/** A fetch that records each call and answers with the next of `answers`. */
-function stubFetch(...answers: (Response | Error)[]) {
-    const calls: Call[] = []
-    const fetch = vi.fn<Fetch>(async (url, init = {}) => {
-        calls.push({ url, init })
-        const answer = answers.shift()
-        if (answer === undefined) throw new Error('No answer left for the stub fetch')
-        if (answer instanceof Error) throw answer
-        return answer
-    })
-    return { fetch, calls }
-}
-
-class ExampleRequestError extends ApiRequestError {
-    constructor(message: string, init?: ConstructorParameters<typeof ApiRequestError>[1]) {
-        super(message, init)
-        this.name = 'ExampleRequestError'
-    }
-}
-
-const toExampleError: ErrorFactory = (error) =>
-    new ExampleRequestError(error.message, {
-        httpStatusCode: error.httpStatusCode,
-        responseData: error.responseData,
-        headers: error.headers,
-        cause: error,
-    })
-
-function fetchFailed(): TypeError {
-    return new TypeError('fetch failed', {
-        cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
-    })
-}
+import {
+    ExampleRequestError,
+    fetchFailed,
+    stubFetch,
+    toExampleError,
+} from './test-support/fetch-stub.js'
 
 describe('createApiClient', () => {
     describe('a camelCase API', () => {

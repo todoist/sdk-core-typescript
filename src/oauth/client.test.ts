@@ -1,35 +1,12 @@
-import { ApiRequestError, ArgumentError, NetworkError, type ErrorFactory } from '../errors.js'
-import type { Fetch, FetchInit } from '../fetch.js'
+import { ApiRequestError, ArgumentError, NetworkError } from '../errors.js'
+import type { Fetch } from '../fetch.js'
+import {
+    ExampleRequestError,
+    fetchFailed,
+    stubFetch,
+    toExampleError,
+} from '../test-support/fetch-stub.js'
 import { createOAuthClient, type OAuthClientOptions } from './client.js'
-
-type Call = { url: string; init: FetchInit }
-
-function stubFetch(...answers: (Response | Error)[]) {
-    const calls: Call[] = []
-    const fetch = vi.fn<Fetch>(async (url, init = {}) => {
-        calls.push({ url, init })
-        const answer = answers.shift()
-        if (answer === undefined) throw new Error('No answer left for the stub fetch')
-        if (answer instanceof Error) throw answer
-        return answer
-    })
-    return { fetch, calls }
-}
-
-class ExampleRequestError extends ApiRequestError {
-    constructor(message: string, init?: ConstructorParameters<typeof ApiRequestError>[1]) {
-        super(message, init)
-        this.name = 'ExampleRequestError'
-    }
-}
-
-const toExampleError: ErrorFactory = (error) =>
-    new ExampleRequestError(error.message, {
-        httpStatusCode: error.httpStatusCode,
-        responseData: error.responseData,
-        headers: error.headers,
-        cause: error,
-    })
 
 function createClient(fetch: Fetch, options: Partial<OAuthClientOptions> = {}) {
     return createOAuthClient({
@@ -201,11 +178,56 @@ describe('createOAuthClient', () => {
             })
         })
 
-        it('sends a code once, even when the network fails', async () => {
-            const failure = new TypeError('fetch failed', {
-                cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+        it('keeps a trailing slash an endpoint is configured with', async () => {
+            const { fetch, calls } = stubFetch(Response.json(TOKEN), new Response(null))
+            const client = createClient(fetch, {
+                endpoints: { token: 'oauth/token/', revoke: 'https://api.example.com/revoke/?v=1' },
             })
-            const { fetch } = stubFetch(failure)
+
+            await client.exchangeCode({ clientId: 'c1', code: 'code-1' })
+            await client.revokeToken({ clientId: 'c1', clientSecret: 's1', token: 'access-1' })
+
+            expect(calls.map((call) => call.url)).toEqual([
+                'https://auth.example.com/oauth/token/',
+                'https://api.example.com/revoke/?v=1',
+            ])
+        })
+
+        it.each([
+            [
+                'a redirect',
+                new Response(null, {
+                    status: 307,
+                    headers: { Location: 'https://elsewhere.example/' },
+                }),
+            ],
+            [
+                'an opaque redirect',
+                {
+                    ok: false,
+                    status: 0,
+                    statusText: '',
+                    headers: new Headers(),
+                    body: null,
+                    text: async () => '',
+                } as unknown as Response,
+            ],
+        ])('rejects %s rather than send the code on', async (_, response) => {
+            const { fetch, calls } = stubFetch(response)
+
+            await expect(
+                createClient(fetch).exchangeCode({ clientId: 'c1', code: 'code-1' }),
+            ).rejects.toMatchObject({
+                name: 'ExampleRequestError',
+                message: "The token endpoint redirected the request, which isn't followed",
+                httpStatusCode: response.status,
+            })
+            expect(calls).toHaveLength(1)
+            expect(calls[0].init.redirect).toBe('manual')
+        })
+
+        it('sends a code once, even when the network fails', async () => {
+            const { fetch } = stubFetch(fetchFailed())
 
             const error = await createClient(fetch)
                 .exchangeCode({ clientId: 'c1', code: 'code-1' })
@@ -254,6 +276,38 @@ describe('createOAuthClient', () => {
                 token: 'access-1',
                 token_type_hint: 'access_token',
             })
+        })
+
+        it('sends a public client’s id in the body, without Basic auth', async () => {
+            const { fetch, calls } = stubFetch(new Response(null))
+
+            await createClient(fetch).revokeToken({ clientId: 'c1', token: 'access-1' })
+
+            expect(calls[0].init.headers).toEqual({
+                Accept: 'application/json',
+                'Content-Type': 'application/x-www-form-urlencoded',
+            })
+            expect(calls[0].init.body).toBe('token=access-1&client_id=c1')
+        })
+
+        it('does not read the body of a successful revoke', async () => {
+            const unreadable = {
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                headers: new Headers(),
+                body: null,
+                text: () => Promise.reject(new Error('The body was read')),
+            } as unknown as Response
+            const { fetch } = stubFetch(unreadable)
+
+            await expect(
+                createClient(fetch).revokeToken({
+                    clientId: 'c1',
+                    clientSecret: 's1',
+                    token: 't1',
+                }),
+            ).resolves.toBeUndefined()
         })
 
         it('leaves the hint out unless given, and rejects an error status', async () => {
@@ -309,6 +363,7 @@ describe('createOAuthClient', () => {
                 clientSecretExpiresAt: null,
                 registrationAccessToken: 'kept',
             })
+            expect(registration.registrationAccessToken).toBe('kept')
             expect(calls[0].url).toBe('https://auth.example.com/oauth/register')
             expect(calls[0].init.headers).toMatchObject({ 'Content-Type': 'application/json' })
             expect(JSON.parse(calls[0].init.body as string)).toEqual({
