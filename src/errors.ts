@@ -1,3 +1,5 @@
+import { REQUEST_ID_HEADER } from './request-id.js'
+
 const AUTHENTICATION_STATUS_CODES = [401, 403]
 const RATE_LIMIT_STATUS_CODE = 429
 
@@ -36,12 +38,15 @@ export class ApiRequestError extends Error {
     readonly retryAfterMs?: number
 
     constructor(message: string, init: ApiRequestErrorInit = {}) {
-        super(message, init.cause === undefined ? undefined : { cause: init.cause })
-        setErrorName(this, 'ApiRequestError')
+        super(message)
+        defineHiddenProperty(this, 'name', 'ApiRequestError')
+        // Set here rather than through Error's `cause` option, which runtimes
+        // older than ES2022 ignore.
+        if (init.cause !== undefined) defineHiddenProperty(this, 'cause', init.cause)
         this.httpStatusCode = init.httpStatusCode
         this.responseData = init.responseData
         this.headers = init.headers
-        this.requestId = init.headers?.get('x-request-id') ?? undefined
+        this.requestId = init.headers?.get(REQUEST_ID_HEADER) ?? undefined
         this.retryAfterMs = parseRetryAfter(init.headers?.get('retry-after') ?? null)
     }
 
@@ -78,7 +83,7 @@ export class NetworkError extends ApiRequestError {
 
     constructor(message: string, init: NetworkErrorInit = {}) {
         super(message, { cause: init.cause })
-        setErrorName(this, 'NetworkError')
+        defineHiddenProperty(this, 'name', 'NetworkError')
         this.attempts = init.attempts ?? 1
         this.timedOut = init.timedOut ?? false
     }
@@ -88,7 +93,7 @@ export class NetworkError extends ApiRequestError {
 export class ArgumentError extends Error {
     constructor(message: string) {
         super(message)
-        setErrorName(this, 'ArgumentError')
+        defineHiddenProperty(this, 'name', 'ArgumentError')
     }
 }
 
@@ -117,10 +122,10 @@ export class ArgumentError extends Error {
  */
 export type ErrorFactory = (error: ApiRequestError) => Error
 
-// Non-enumerable like the built-in `name`, and writable so a subclass can set its own.
-function setErrorName(error: Error, name: string): void {
-    Object.defineProperty(error, 'name', {
-        value: name,
+// Non-enumerable like the built-in `name` and `cause`, and writable so a subclass can set its own.
+function defineHiddenProperty(error: Error, key: 'name' | 'cause', value: unknown): void {
+    Object.defineProperty(error, key, {
+        value,
         writable: true,
         configurable: true,
         enumerable: false,

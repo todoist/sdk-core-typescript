@@ -38,7 +38,8 @@ export function resolveRequestId(args: ResolveRequestIdArgs): string | undefined
 
     const methods = policy.methods ?? DEFAULT_REQUEST_ID_METHODS
     if (!methods.includes(method)) return undefined
-    if (policy.skip?.some((pattern) => pattern.test(url))) return undefined
+    // `search` rather than `test`, which a `g` or `y` flag makes start from the last match.
+    if (policy.skip?.some((pattern) => url.search(pattern) !== -1)) return undefined
     return generateRequestId()
 }
 

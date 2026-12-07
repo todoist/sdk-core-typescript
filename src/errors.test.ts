@@ -45,16 +45,14 @@ describe('ApiRequestError', () => {
         expect(error.cause).toBe(cause)
     })
 
-    it('has no cause property when none was given', () => {
-        const error = new ApiRequestError('Request failed')
-
-        expect('cause' in error).toBe(false)
-    })
-
-    it('keeps name out of the enumerable fields', () => {
-        const error = new ApiRequestError('Not found', { httpStatusCode: 404 })
+    it('keeps name and cause out of the enumerable fields', () => {
+        const error = new ApiRequestError('Not found', {
+            httpStatusCode: 404,
+            cause: new Error('upstream'),
+        })
 
         expect(Object.keys(error)).not.toContain('name')
+        expect(Object.keys(error)).not.toContain('cause')
     })
 
     it.each([

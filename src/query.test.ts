@@ -18,6 +18,7 @@ describe('serializeQuery', () => {
     })
 
     it.each<[ArrayFormat, string]>([
+        ['json', 'ids=%5B1%2C3%5D'],
         ['comma', 'ids=1%2C3'],
         ['repeat', 'ids=1&ids=3'],
     ])('leaves null and undefined items out of a %s array', (arrayFormat, expected) => {
@@ -83,6 +84,30 @@ describe('appendQuery', () => {
                 { arrayFormat: 'json' },
             ),
         ).toBe('https://example.com/tasks?cursor=abc&limit=5')
+    })
+
+    it('adds the query before a fragment', () => {
+        expect(
+            appendQuery('https://example.com/tasks#section', { limit: 5 }, { arrayFormat: 'json' }),
+        ).toBe('https://example.com/tasks?limit=5#section')
+        expect(
+            appendQuery('https://example.com/tasks?a=1#s?x', { limit: 5 }, { arrayFormat: 'json' }),
+        ).toBe('https://example.com/tasks?a=1&limit=5#s?x')
+    })
+
+    it('adds no separator after a trailing ? or &', () => {
+        expect(
+            appendQuery('https://example.com/tasks?', { limit: 5 }, { arrayFormat: 'json' }),
+        ).toBe('https://example.com/tasks?limit=5')
+        expect(
+            appendQuery('https://example.com/tasks?a=1&', { limit: 5 }, { arrayFormat: 'json' }),
+        ).toBe('https://example.com/tasks?a=1&limit=5')
+    })
+
+    it('keeps an existing query string exactly as it was encoded', () => {
+        expect(
+            appendQuery('https://example.com/tasks?q=a%20b', { limit: 5 }, { arrayFormat: 'json' }),
+        ).toBe('https://example.com/tasks?q=a%20b&limit=5')
     })
 
     it('leaves the URL alone when every parameter is left out', () => {

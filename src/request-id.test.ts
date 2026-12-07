@@ -41,6 +41,14 @@ describe('resolveRequestId', () => {
         ).toMatch(UUID_V4)
     })
 
+    it('skips a URL on every request when the pattern has the g flag', () => {
+        const policy = { skip: [/\/api\/v1\//g] }
+        const resolve = () =>
+            resolveRequestId({ method: 'POST', url: 'https://example.com/api/v1/tasks', policy })
+
+        expect([resolve(), resolve(), resolve()]).toEqual([undefined, undefined, undefined])
+    })
+
     it("sends the caller's own request id, even where none would be generated", () => {
         expect(
             resolveRequestId({

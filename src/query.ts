@@ -37,7 +37,9 @@ export function serializeQuery(params: QueryParams, options: SerializeQueryOptio
 }
 
 /**
- * Adds query parameters to a URL that may already have a query string.
+ * Adds query parameters to a URL that may already have a query string or a
+ * fragment. The URL is otherwise left as it is: parsing it with `URL` would
+ * re-encode an existing query string.
  *
  * @returns The URL unchanged when every parameter is left out.
  */
@@ -48,7 +50,13 @@ export function appendQuery(
 ): string {
     const query = serializeQuery(params, options)
     if (query === '') return url
-    return `${url}${url.includes('?') ? '&' : '?'}${query}`
+    const hashIndex = url.indexOf('#')
+    const beforeHash = hashIndex === -1 ? url : url.slice(0, hashIndex)
+    const hash = hashIndex === -1 ? '' : url.slice(hashIndex)
+    let separator = '&'
+    if (!beforeHash.includes('?')) separator = '?'
+    else if (beforeHash.endsWith('?') || beforeHash.endsWith('&')) separator = ''
+    return `${beforeHash}${separator}${query}${hash}`
 }
 
 function appendArray(
@@ -59,7 +67,7 @@ function appendArray(
 ): void {
     switch (arrayFormat) {
         case 'json':
-            query.append(key, JSON.stringify(values))
+            query.append(key, JSON.stringify(presentValues(values)))
             return
         case 'comma':
             query.append(key, presentValues(values).map(toQueryValue).join(','))

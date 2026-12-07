@@ -57,7 +57,7 @@ Set `name` in the constructor: minifiers rename classes, so the class name can't
 
 ### Query strings
 
-`serializeQuery(params, { arrayFormat })` leaves out `null` and `undefined`, writes a `Date` as its ISO string and any other object as JSON. Arrays follow `arrayFormat`:
+`serializeQuery(params, { arrayFormat })` leaves out `null` and `undefined`, as parameters and as array items, writes a `Date` as its ISO string and any other object as JSON. Arrays follow `arrayFormat`:
 
 | `arrayFormat` | `{ ids: ['a', 'b'] }` becomes |
 | ------------- | ----------------------------- |
@@ -65,7 +65,7 @@ Set `name` in the constructor: minifiers rename classes, so the class name can't
 | `comma`       | `ids=a,b`                     |
 | `repeat`      | `ids=a&ids=b`                 |
 
-(Shown unencoded.) `appendQuery(url, params, { arrayFormat })` adds them to a URL that may already have a query string.
+(Shown unencoded.) `appendQuery(url, params, { arrayFormat })` adds them to a URL that may already have a query string or a fragment, leaving the rest of the URL as it was.
 
 ### Headers and request ids
 
