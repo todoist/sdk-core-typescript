@@ -12,7 +12,8 @@ export type DefaultFetchOptions = {
 }
 
 type NodeTransport = {
-    dispatcher: Dispatcher
+    /** None when the runtime's own `fetch` makes the connections, as Bun's does. */
+    dispatcher: Dispatcher | undefined
     fetch: Fetch
 }
 
@@ -27,8 +28,8 @@ let globalFetchRoutes = 0
 /**
  * The fetch the core uses when an SDK isn't given one.
  *
- * In Node it is undici's `fetch` with a dispatcher that honours the
- * `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` environment variables and decodes
+ * In Node it is undici's own `fetch`, through a dispatcher that honours the
+ * `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` environment variables. It decodes
  * gzip, deflate, br and zstd bodies. Undici is loaded on the first request, so
  * browser bundles leave it out. Everywhere else it is the global `fetch`.
  */
@@ -51,7 +52,7 @@ export async function closeDefaultTransports(): Promise<void> {
     await Promise.all(
         pending.map((transport) =>
             transport.then(
-                ({ dispatcher }) => dispatcher.close(),
+                ({ dispatcher }) => dispatcher?.close(),
                 () => undefined,
             ),
         ),
@@ -90,35 +91,28 @@ function getNodeTransport(keepAliveTimeout: number | undefined): Promise<NodeTra
 async function createNodeTransport(keepAliveTimeout: number | undefined): Promise<NodeTransport> {
     const {
         EnvHttpProxyAgent,
-        interceptors,
         fetch: undiciFetch,
         FormData: UndiciFormData,
     } = await import('undici')
 
-    const agent = new EnvHttpProxyAgent(
+    const dispatcher = new EnvHttpProxyAgent(
         keepAliveTimeout === undefined
             ? {}
             : { keepAliveTimeout, keepAliveMaxTimeout: keepAliveTimeout },
     )
 
-    // Bun reports a Node version but ships a partial undici, with no
-    // `interceptors.decompress` and no `compose`. Its own `fetch` decodes
-    // compressed bodies, so it gets the proxy agent alone.
-    if (typeof interceptors?.decompress !== 'function') {
-        return {
-            dispatcher: agent,
-            fetch: (url, init) =>
-                globalThis.fetch(url, { ...init, dispatcher: agent } as RequestInit),
-        }
+    // Bun reports a Node version, but its `undici` is a stand-in whose agent
+    // can't dispatch or close. Bun's own `fetch` makes its connections, honours
+    // the proxy environment variables and decodes compressed bodies, so it is
+    // used as it is.
+    if (typeof dispatcher.dispatch !== 'function') {
+        return { dispatcher: undefined, fetch: (url, init) => globalThis.fetch(url, init) }
     }
 
-    // A custom dispatcher on Node's `fetch` strips `content-encoding` without
-    // decoding the body, so the decompress interceptor has to do it. It must be
-    // paired with undici's own `fetch` rather than the global one, which comes
-    // from the undici build inside Node: across two builds the body is decoded
-    // twice and the request fails mid-stream with `terminated`.
-    const decompress = suppressExperimentalWarnings(() => interceptors.decompress())
-    const dispatcher = agent.compose(decompress)
+    // The dispatcher goes only to undici's own `fetch`, which decodes compressed
+    // bodies itself. The global `fetch` comes from the undici build inside Node
+    // (7.x in Node 24, 8.x in Node 26), and a dispatcher from one build can hang
+    // or fail under another's `fetch`, so the dispatcher never leaves this module.
     // undici's `fetch` takes the same options as the global one at runtime, with
     // its own types.
     const fetchWithUndici = undiciFetch as unknown as typeof globalThis.fetch
@@ -149,38 +143,6 @@ function toUndiciFormData(
         converted.append(name, value)
     })
     return converted as unknown as FormData
-}
-
-/**
- * Runs `fn` with `ExperimentalWarning`s silenced. Undici emits one the first
- * time `interceptors.decompress()` runs, which would otherwise reach the stderr
- * of every app on its first request.
- *
- * `fn` is synchronous so the window is a single call: no unrelated warning can
- * be emitted, and lost, while it is open. The message isn't matched, as its
- * wording is an undici detail.
- */
-export function suppressExperimentalWarnings<T>(fn: () => T): T {
-    const originalEmit = process.emitWarning
-    process.emitWarning = ((
-        warning: string | Error,
-        typeOrOptions?: string | { type?: string },
-        ...rest: unknown[]
-    ): void => {
-        const type = typeof typeOrOptions === 'string' ? typeOrOptions : typeOrOptions?.type
-        if (type === 'ExperimentalWarning') return
-        ;(originalEmit as (...args: unknown[]) => void).call(
-            process,
-            warning,
-            typeOrOptions,
-            ...rest,
-        )
-    }) as typeof process.emitWarning
-    try {
-        return fn()
-    } finally {
-        process.emitWarning = originalEmit
-    }
 }
 
 function isNodeEnvironment(): boolean {

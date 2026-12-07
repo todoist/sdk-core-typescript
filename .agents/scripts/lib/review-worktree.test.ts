@@ -13,6 +13,10 @@ import { createReviewWorktree } from './review-worktree.ts'
 import { createTempRepo, type TempRepo } from './test-repo.ts'
 import { codeFingerprint, snapshot } from './tree.ts'
 
+// Node before 24.3 prints this whenever it runs a .ts file. It is Node's notice, not the tool's.
+const TYPE_STRIPPING_WARNING =
+    /^\(node:\d+\) ExperimentalWarning: Type Stripping is an experimental feature.*\n(?:\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\n)?/m
+
 let repo: TempRepo
 let target: string
 
@@ -132,7 +136,7 @@ it('works from the command line, in a checkout whose path has a space', () => {
     repo.git(['commit', '--quiet', '-m', 'tools'])
     repo.write('src/a.ts', 'unstaged edit\n')
     const result = repo.run(process.execPath, ['.agents/scripts/review-worktree.ts', target])
-    expect(result.stderr).toBe('')
+    expect(result.stderr.replace(TYPE_STRIPPING_WARNING, '')).toBe('')
     expect(result.stdout).toContain('Review worktree ready')
     expect(result.stdout).toContain(`cd '${target}' && npm ci`)
     expect(readFileSync(join(target, 'src/a.ts'), 'utf8')).toBe('unstaged edit\n')

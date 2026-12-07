@@ -64,11 +64,13 @@ src/
 ├─ obsidian.ts            # fromObsidianRequestUrl: a Fetch over Obsidian's requestUrl
 ├─ multipart.ts           # toFilePart, createMultipartBody: multipart/form-data upload bodies
 ├─ timeout.ts             # withTimeout, TimeoutError
-├─ transport.ts           # getDefaultFetch: lazy undici (proxy env, decompression), closeDefaultTransports, routeDefaultFetchToGlobal
+├─ transport.ts           # getDefaultFetch: lazy undici (proxy env, its own fetch), closeDefaultTransports, routeDefaultFetchToGlobal
 ├─ retry.ts               # withRetry (network failures, idempotent writes, opt-in statuses), isNetworkError
 ├─ client.ts              # createApiClient: composes the modules above into one API's client; downloads follow redirects
 ├─ browser-bundle.test.ts # Bundles the root and ./oauth entries for the browser (rolldown): no undici
-├─ test-support/          # Helpers shared by the tests (stub fetch, example SDK error); not built
+├─ packed-package.test.ts # Builds and packs the package, installs it in a project of its own, sends requests
+├─ test-support/          # Helpers shared by the tests (stub fetch, example SDK error, the packed
+│                         # package's consumer script); not built
 ├─ oauth/                 # ./oauth subpath
 │  ├─ index.ts            # ./oauth barrel
 │  ├─ client.ts           # createOAuthClient: authorization URL, token, revoke and registration endpoints
@@ -81,7 +83,7 @@ src/
 ## CI
 
 - `lint.yml`: type check, oxlint and oxfmt on pull requests.
-- `test.yml`: build and tests on Node 24 and 26, on pull requests and before each release.
+- `test.yml`: build and tests on the first and the latest Node 24 and 26, on pull requests, weekly and before each release.
 - `check-semantic-pull-request.yml`: the PR title follows Conventional Commits.
 - `release.yml`: semantic-release; publishes to npm with provenance, tags the release, then publishes the same tarball to GitHub Packages.
 - `mirror-github-packages.yml`: started by hand, copies a version npm has to GitHub Packages when the release missed it.

@@ -72,6 +72,8 @@ Code every SDK needs in the same form, and nothing that names a product. An SDK'
 
 The SDKs run in Node and are bundled for browsers, so code the root entry reaches must work in both. A Node-only import (`node:*`, `undici`, `fs`) belongs behind its own subpath, behind an option the SDK fills in, or behind a dynamic `import()` that only runs in Node, with the module mapped to `false` in `package.json#browser`, as the default transport loads undici. `src/browser-bundle.test.ts` fails when one reaches a browser bundle.
 
+In Node, the default transport sends requests with undici's own `fetch`, through an undici dispatcher, and the dispatcher never leaves `src/transport.ts`. Don't export it or pass it to the global `fetch`: that `fetch` runs on the undici build inside Node (7.x in Node 24, 8.x in Node 26), and a dispatcher from another build can hang or fail under it. undici's `fetch` decodes compressed bodies itself, so no decompress interceptor either. `src/packed-package.test.ts` sends requests through the packed package on each Node CI tests.
+
 Each runtime dependency added here becomes a dependency of every SDK and lands in their users' bundles. Prefer the platform (`fetch`, `URL`, `AbortSignal`) and say in the PR why a dependency is worth it.
 
 `./testing` imports msw and vitest, which are devDependencies here and never dependencies or peers: npm installs a peer of a production dependency in production, so declaring them would put both in every app that uses an SDK. Only `src/testing/` imports them.
