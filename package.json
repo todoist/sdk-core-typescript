@@ -1,7 +1,7 @@
 {
     "name": "@todoist/sdk-core",
     "version": "0.0.0-development",
-    "description": "Shared core for the Doist TypeScript SDKs",
+    "description": "Shared core for the Todoist TypeScript SDKs",
     "type": "module",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",
@@ -37,10 +37,9 @@
     },
     "keywords": [
         "sdk",
-        "doist",
         "todoist"
     ],
-    "author": "Doist",
+    "author": "Todoist",
     "license": "MIT",
     "repository": {
         "type": "git",

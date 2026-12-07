@@ -1,6 +1,6 @@
 # Check: security
 
-Every Doist SDK sends the user's token through this code, in Node and in browsers. Apply to changes in `src/`.
+Every Todoist SDK sends the user's token through this code, in Node and in browsers. Apply to changes in `src/`.
 
 ## Report
 
