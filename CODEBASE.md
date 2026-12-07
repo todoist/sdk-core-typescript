@@ -45,7 +45,7 @@ Compiled to ES2020, so browser bundles that don't transpile their dependencies c
 
 | Subpath     | Provides                                                                                                                                                                                                    |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.` (root)  | The API client, and the pieces it is built from: errors, URL and query building, key casing, header merging, request ids, the fetch transport, timeouts and retries                                         |
+| `.` (root)  | The API client, and the pieces it is built from: errors, URL and query building, key casing, header merging, request ids, the fetch transport and an Obsidian adapter, timeouts and retries                 |
 | `./testing` | For the SDKs' own tests: `setupApiMock` (an msw server with vitest hooks, response and error mocks, request capture) and `routeDefaultFetchToGlobal`. Imports msw and vitest from the SDK's devDependencies |
 
 ## `src/` tree
@@ -60,6 +60,7 @@ src/
 ├─ headers.ts             # mergeHeaders, buildHeaders (token and request id win)
 ├─ request-id.ts          # HttpMethod, request-id policy, UUID v4 generator
 ├─ fetch.ts               # Fetch / FetchResponse types, fromCustomFetch, readResponseBody
+├─ obsidian.ts            # fromObsidianRequestUrl: a Fetch over Obsidian's requestUrl
 ├─ timeout.ts             # withTimeout, TimeoutError
 ├─ transport.ts           # getDefaultFetch: lazy undici (proxy env, decompression), closeDefaultTransports, routeDefaultFetchToGlobal
 ├─ retry.ts               # withRetry (network failures, idempotent writes, opt-in statuses), isNetworkError

@@ -61,7 +61,7 @@ export function withTimeout(fetch: Fetch, defaultTimeoutMs?: number): Fetch {
  * Settles with `promise`, or rejects with the signal's reason as soon as it
  * aborts, whichever comes first.
  */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
         const onAbort = () => reject(signal.reason)
         if (signal.aborted) {
