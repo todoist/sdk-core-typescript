@@ -1,15 +1,11 @@
+import { randomBytes } from 'node:crypto'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib'
 import { createApiClient } from './client.js'
 import { createMultipartBody, toFilePart } from './multipart.js'
 import { TimeoutError, withTimeout } from './timeout.js'
-import {
-    closeDefaultTransports,
-    getDefaultFetch,
-    routeDefaultFetchToGlobal,
-    suppressExperimentalWarnings,
-} from './transport.js'
+import { closeDefaultTransports, getDefaultFetch, routeDefaultFetchToGlobal } from './transport.js'
 
 // Big enough that a compressed body arrives in more than one chunk.
 const PAYLOAD = {
@@ -25,6 +21,21 @@ const ENCODERS = {
     br: brotliCompressSync,
     zstd: zstdCompressSync,
 } as const
+
+const ENCODED_BODIES = Object.keys(ENCODERS).flatMap((encoding) =>
+    ['content-length', 'chunked'].map((framing) => [encoding, framing]),
+)
+
+// Random, so it barely compresses and arrives over many socket reads.
+const LARGE_TEXT = randomBytes(3 * 1024 * 1024).toString('base64')
+const LARGE_GZIPPED = gzipSync(LARGE_TEXT)
+
+// Responses that name a content-encoding but have no body.
+const EMPTY_STATUSES: Record<string, number> = {
+    '/empty': 200,
+    '/no-content': 204,
+    '/not-modified': 304,
+}
 
 const PROXY_VARIABLES = [
     'http_proxy',
@@ -88,14 +99,38 @@ beforeAll(async () => {
             return
         }
 
+        const emptyStatus = EMPTY_STATUSES[url.pathname]
+        if (emptyStatus !== undefined) {
+            response.writeHead(emptyStatus, {
+                'content-encoding': 'gzip',
+                ...(emptyStatus === 200 ? { 'content-length': '0' } : {}),
+            })
+            response.end()
+            return
+        }
+
+        if (url.pathname === '/large') {
+            response.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' })
+            response.end(LARGE_GZIPPED)
+            return
+        }
+
         const encoding = url.searchParams.get('encoding') as keyof typeof ENCODERS | null
         const raw = Buffer.from(JSON.stringify(PAYLOAD))
         const body = encoding ? ENCODERS[encoding](raw) : raw
-        response.writeHead(200, {
+        const headers = {
             'content-type': 'application/json',
-            'content-length': String(body.length),
             ...(encoding ? { 'content-encoding': encoding } : {}),
-        })
+        }
+        if (url.searchParams.get('framing') === 'chunked') {
+            // With no content-length and two writes, the body goes out in chunks.
+            const half = Math.floor(body.length / 2)
+            response.writeHead(200, headers)
+            response.write(body.subarray(0, half))
+            response.end(body.subarray(half))
+            return
+        }
+        response.writeHead(200, { ...headers, 'content-length': String(body.length) })
         response.end(body)
     })
     server.on('connection', (socket) => {
@@ -122,8 +157,10 @@ afterEach(async () => {
 })
 
 describe('getDefaultFetch in Node', () => {
-    it.each(Object.keys(ENCODERS))('decodes a %s body', async (encoding) => {
-        const response = await getDefaultFetch()(`${baseUrl}/json?encoding=${encoding}`)
+    it.each(ENCODED_BODIES)('decodes a %s body sent with %s', async (encoding, framing) => {
+        const response = await getDefaultFetch()(
+            `${baseUrl}/json?encoding=${encoding}&framing=${framing}`,
+        )
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual(PAYLOAD)
@@ -133,6 +170,37 @@ describe('getDefaultFetch in Node', () => {
         const response = await getDefaultFetch()(`${baseUrl}/json`)
 
         expect(await response.json()).toEqual(PAYLOAD)
+    })
+
+    it('decodes a body that arrives over many reads', async () => {
+        const response = await getDefaultFetch()(`${baseUrl}/large`)
+
+        expect(await response.text()).toBe(LARGE_TEXT)
+    })
+
+    // An empty body isn't valid gzip, so a decoder that doesn't allow for one
+    // fails these with `terminated`.
+    it.each([
+        ['an empty 200', 'GET', '/empty', 200],
+        ['a 204', 'GET', '/no-content', 204],
+        ['a 304', 'GET', '/not-modified', 304],
+        ['a HEAD response', 'HEAD', '/json?encoding=gzip', 200],
+    ] as const)('reads %s that names a content-encoding', async (_, method, path, status) => {
+        const response = await getDefaultFetch()(`${baseUrl}${path}`, { method })
+
+        expect(response.status).toBe(status)
+        expect(await response.text()).toBe('')
+    })
+
+    // The global fetch runs on the undici build inside Node, and a dispatcher
+    // from another build can hang or fail under it.
+    it('sends requests through undici, never the global fetch', async () => {
+        const globalFetch = vi.spyOn(globalThis, 'fetch')
+
+        const response = await getDefaultFetch()(`${baseUrl}/json?encoding=gzip`)
+
+        expect(await response.json()).toEqual(PAYLOAD)
+        expect(globalFetch).not.toHaveBeenCalled()
     })
 
     it('sends a global FormData as multipart', async () => {
@@ -333,33 +401,34 @@ describe('routeDefaultFetchToGlobal', () => {
     })
 })
 
-describe('suppressExperimentalWarnings', () => {
-    it('drops ExperimentalWarnings emitted while it runs', () => {
-        const emitWarning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+describe("getDefaultFetch when undici is a stand-in, as Bun's is", () => {
+    it('uses the global fetch as it is, and has no dispatcher to close', async () => {
+        const standInFetch = vi.fn()
+        vi.resetModules()
+        vi.doMock('undici', () => ({
+            // Bun's agent is an empty shell: it can't dispatch or close.
+            EnvHttpProxyAgent: class {},
+            fetch: standInFetch,
+            FormData,
+        }))
+        const globalFetch = vi.fn(async () => new Response('{"id":"1"}'))
+        vi.stubGlobal('fetch', globalFetch)
 
-        suppressExperimentalWarnings(() => {
-            process.emitWarning('decompress is experimental', 'ExperimentalWarning')
-            process.emitWarning('also experimental', { type: 'ExperimentalWarning' })
-        })
+        try {
+            const transport = await import('./transport.js')
+            const response = await transport.getDefaultFetch()('https://example.com/tasks', {
+                method: 'GET',
+            })
 
-        expect(emitWarning).not.toHaveBeenCalled()
-    })
-
-    it('passes other warnings on', () => {
-        const emitWarning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
-
-        suppressExperimentalWarnings(() => {
-            process.emitWarning('something is deprecated', 'DeprecationWarning')
-        })
-
-        expect(emitWarning).toHaveBeenCalledWith('something is deprecated', 'DeprecationWarning')
-    })
-
-    it('restores emitWarning afterwards, and returns what the function returns', () => {
-        const before = process.emitWarning
-
-        expect(suppressExperimentalWarnings(() => 42)).toBe(42)
-        expect(process.emitWarning).toBe(before)
+            expect(await response.json()).toEqual({ id: '1' })
+            expect(globalFetch).toHaveBeenCalledWith('https://example.com/tasks', { method: 'GET' })
+            expect(standInFetch).not.toHaveBeenCalled()
+            await expect(transport.closeDefaultTransports()).resolves.toBeUndefined()
+        } finally {
+            vi.unstubAllGlobals()
+            vi.doUnmock('undici')
+            vi.resetModules()
+        }
     })
 })
 

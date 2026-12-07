@@ -4,6 +4,10 @@ on:
     pull_request:
     # The release workflow calls this, and publishes only once it passes on the pushed commit.
     workflow_call:
+    # Weekly too, so a new Node release, which brings its own undici, is tested without waiting
+    # for a change here.
+    schedule:
+        - cron: '0 6 * * 1'
 
 permissions:
     contents: read
@@ -14,8 +18,11 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 10
         strategy:
+            fail-fast: false
             matrix:
-                node-version: [24, 26]
+                # The first and the latest release of each major the package supports. The undici
+                # built into Node, behind its global fetch, FormData and Blob, changes within a major.
+                node-version: ['24.0.0', '24', '26.0.0', '26']
         steps:
             - name: Checkout
               uses: actions/checkout@v7

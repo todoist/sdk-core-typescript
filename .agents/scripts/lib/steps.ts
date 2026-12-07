@@ -160,5 +160,5 @@ export function preflight(root: string, nodeVersion = process.versions.node): st
 export const BLIND_SPOTS = [
     'the SDKs that depend on this package (todoist-sdk-typescript, comms-sdk-typescript, twist-sdk-typescript, automations-sdk): run the tests of one of them against a packed build before changing shared behaviour',
     'a browser bundle of an SDK built on this change, and a real API call through one',
-    'the other Node version CI tests on (24 and 26); verify uses only yours',
+    'the other Node versions CI tests on (the first and the latest 24 and 26); verify uses only yours',
 ]

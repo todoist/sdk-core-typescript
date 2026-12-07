@@ -58,7 +58,7 @@ One command, every check the pull-request workflows run (`lint.yml`, `test.yml`)
 - **Output:** one line per step. A failing step prints the last 30 lines of its log and the log's path under `.tmp/agents/logs/`.
 - **The record:** after a full pass it writes a content hash of every file local checks read (not docs, not CI-only files) to `.tmp/agents/verified.json`. A run that fails, or sees files change while it runs, deletes it. The end-of-turn gate reads it.
 - **Platforms:** macOS, Linux and WSL. Like the git hooks, it assumes a POSIX shell and runs npm's POSIX launchers in `node_modules/.bin`; on native Windows, run it in WSL.
-- **What it cannot see:** the SDKs that depend on this package, a browser bundle or a real API call through one of them, and the other Node version CI tests on. It prints these after every pass.
+- **What it cannot see:** the SDKs that depend on this package, a browser bundle or a real API call through one of them, and the other Node versions CI tests on. It prints these after every pass.
 
 If a pull-request workflow gains a step, `.agents/scripts/lib/steps.test.ts` fails until verify gains it too, or says why it can't.
 
