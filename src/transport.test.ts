@@ -278,9 +278,9 @@ describe('routeDefaultFetchToGlobal', () => {
         const globalFetch = vi.fn(async () => new Response('{"id":"1"}'))
         vi.stubGlobal('fetch', globalFetch)
         const fetch = getDefaultFetch()
+        const restore = routeDefaultFetchToGlobal()
 
         try {
-            const restore = routeDefaultFetchToGlobal()
             const routed = await fetch(`${baseUrl}/json`, { method: 'GET' })
             expect(await routed.json()).toEqual({ id: '1' })
             expect(globalFetch).toHaveBeenCalledWith(`${baseUrl}/json`, { method: 'GET' })
@@ -290,6 +290,7 @@ describe('routeDefaultFetchToGlobal', () => {
             expect(await direct.json()).toEqual(PAYLOAD)
             expect(globalFetch).toHaveBeenCalledTimes(1)
         } finally {
+            restore()
             vi.unstubAllGlobals()
         }
     })
@@ -298,10 +299,10 @@ describe('routeDefaultFetchToGlobal', () => {
         const globalFetch = vi.fn(async () => new Response('{"id":"1"}'))
         vi.stubGlobal('fetch', globalFetch)
         const fetch = getDefaultFetch()
+        const restoreFirst = routeDefaultFetchToGlobal()
+        const restoreSecond = routeDefaultFetchToGlobal()
 
         try {
-            const restoreFirst = routeDefaultFetchToGlobal()
-            const restoreSecond = routeDefaultFetchToGlobal()
             restoreFirst()
             restoreFirst()
             await fetch(`${baseUrl}/json`)
@@ -312,6 +313,8 @@ describe('routeDefaultFetchToGlobal', () => {
             expect(await direct.json()).toEqual(PAYLOAD)
             expect(globalFetch).toHaveBeenCalledTimes(1)
         } finally {
+            restoreFirst()
+            restoreSecond()
             vi.unstubAllGlobals()
         }
     })

@@ -140,14 +140,10 @@ async function readRequest(request: Request): Promise<CapturedRequest> {
     if (request.bodyUsed) {
         throw new Error('captureRequest needs the request before its body is read: call it first')
     }
-    const headers: Record<string, string> = {}
-    request.headers.forEach((value, name) => {
-        headers[name] = value
-    })
     return {
         method: request.method,
         url: request.url,
-        headers,
+        headers: Object.fromEntries(request.headers),
         body: await readResponseBody(request.clone()),
     }
 }

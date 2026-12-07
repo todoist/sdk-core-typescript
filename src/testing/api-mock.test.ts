@@ -105,7 +105,10 @@ describe('setupApiMock', () => {
     it('fails a request no handler matches', async () => {
         const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-        await expect(client.request({ method: 'GET', path: 'projects' })).rejects.toThrow()
+        // msw's own refusal, not a failed connection to the host.
+        await expect(client.request({ method: 'GET', path: 'projects' })).rejects.toThrow(
+            'Cannot bypass a request',
+        )
         expect(logged).toHaveBeenCalledWith(expect.stringContaining(`GET ${BASE_URL}/projects`))
     })
 

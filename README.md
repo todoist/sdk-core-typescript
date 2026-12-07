@@ -201,7 +201,7 @@ expect(getLastRequest().body).toEqual({ content: 'Buy milk' })
 - `mockApiResponse({ method, endpoint, status, data, headers })` answers requests to `endpoint`, a path joined to `baseUrl` or a full URL (msw's `:param` and `*` work in both), with `data` as JSON, or with an empty body when there is no `data`. `method` defaults to `GET` and `status` to 200. `mockApiError` is the same with a required `status`.
 - `captureRequest(request)` records a request that a handler of your own (`server.use(...)`) received. It reads the body from a copy, so call it before the handler reads the body itself, and await it before responding.
 - `getAllRequests()` returns the requests captured in the current test, oldest first, as `{ method, url, headers, body }`: lowercase header names, and the body parsed as JSON, as text, or `undefined` when there is none. `getLastRequest()` returns the latest, and throws when there is none.
-- After each test, the handlers added during it, `server.use` ones included, are removed and the captured requests forgotten. After the last test the server stops and the routing is undone.
+- After each test, every handler added through the helpers or `server.use` is removed, wherever it was added, so add them in the test or a `beforeEach`. The captured requests are forgotten too. After the last test the server stops and the routing is undone.
 
 `routeDefaultFetchToGlobal()` does the routing on its own, for tests that stub `globalThis.fetch` rather than use msw. It returns a function that undoes it.
 
