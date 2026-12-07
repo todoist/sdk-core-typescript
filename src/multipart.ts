@@ -70,7 +70,7 @@ export function toFilePart(file: UploadFile, options: FilePartOptions = {}): Fil
     }
 
     const isBytes = file instanceof Uint8Array
-    if (!isBytes && !(typeof ReadableStream !== 'undefined' && file instanceof ReadableStream)) {
+    if (!isBytes && !isReadableStream(file)) {
         throw new ArgumentError(
             'Unsupported file to upload: expected a Blob, a Uint8Array or a ReadableStream',
         )
@@ -133,6 +133,11 @@ export function createMultipartBody(options: MultipartBodyOptions): MultipartBod
     return new MultipartBody(body, `multipart/form-data; boundary=${boundary}`)
 }
 
+/** Checked so that a runtime without streams, where `ReadableStream` is undefined, doesn't throw. */
+export function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {
+    return typeof ReadableStream !== 'undefined' && value instanceof ReadableStream
+}
+
 function escapeName(value: string): string {
     return value.replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
 }
@@ -158,35 +163,43 @@ function streamAround(
     tail: string,
 ): ReadableStream<Uint8Array> {
     const encoder = new TextEncoder()
-    const reader = content.getReader()
-    let started = false
-    return new ReadableStream<Uint8Array>({
-        async pull(controller) {
-            if (!started) {
-                started = true
-                controller.enqueue(encoder.encode(head))
-                return
-            }
-            const { value, done } = await reader.read()
-            if (!done) {
-                controller.enqueue(value)
-                return
-            }
-            controller.enqueue(encoder.encode(tail))
-            controller.close()
+    // Taken on the first read rather than now, so a body that is never sent
+    // leaves the file's stream unlocked, for the caller to cancel.
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    return new ReadableStream<Uint8Array>(
+        {
+            async pull(controller) {
+                if (!reader) {
+                    reader = content.getReader()
+                    controller.enqueue(encoder.encode(head))
+                    return
+                }
+                const { value, done } = await reader.read()
+                if (!done) {
+                    controller.enqueue(value)
+                    return
+                }
+                controller.enqueue(encoder.encode(tail))
+                controller.close()
+            },
+            cancel(reason) {
+                return reader ? reader.cancel(reason) : content.cancel(reason)
+            },
         },
-        cancel(reason) {
-            return reader.cancel(reason)
-        },
-    })
+        // Nothing is pulled ahead of a read, which would take the reader early.
+        { highWaterMark: 0 },
+    )
 }
 
 const DEFAULT_CONTENT_TYPE = 'application/octet-stream'
 
 function contentTypeFromFileName(fileName: string): string {
     const dot = fileName.lastIndexOf('.')
-    if (dot === -1) return DEFAULT_CONTENT_TYPE
-    return CONTENT_TYPES[fileName.slice(dot + 1).toLowerCase()] ?? DEFAULT_CONTENT_TYPE
+    const extension = fileName.slice(dot + 1).toLowerCase()
+    // Own keys only, so `x.constructor` doesn't find `Object.prototype.constructor`.
+    return dot !== -1 && Object.hasOwn(CONTENT_TYPES, extension)
+        ? CONTENT_TYPES[extension]
+        : DEFAULT_CONTENT_TYPE
 }
 
 /** Media types for the extensions commonly attached to tasks and messages. */

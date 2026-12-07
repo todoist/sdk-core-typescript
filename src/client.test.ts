@@ -1045,17 +1045,21 @@ describe('createApiClient', () => {
                 headers: { 'Content-Type': 'text/plain' },
             })
             const { fetch, calls } = stubFetch(file)
+            const controller = new AbortController()
 
             const response = await createClient(fetch).download({
                 path: 'backups/download',
                 query: { file: 'a.zip' },
+                timeout: 0,
+                signal: controller.signal,
             })
 
             expect(file.bodyUsed).toBe(false)
             expect(response.headers.get('Content-Type')).toBe('text/plain')
             expect(await response.text()).toBe('file contents')
             expect(calls[0].url).toBe('https://api.example.com/api/v1/backups/download?file=a.zip')
-            expect(calls[0].init).toMatchObject({ method: 'GET', redirect: 'manual' })
+            expect(calls[0].init).toMatchObject({ method: 'GET', redirect: 'manual', timeout: 0 })
+            expect(calls[0].init.signal).toBe(controller.signal)
             expect(calls[0].init.headers).toEqual({
                 'X-Client': 'example-cli',
                 Authorization: 'Bearer secret',
@@ -1102,6 +1106,35 @@ describe('createApiClient', () => {
             ).toEqual(['Bearer secret', 'Bearer secret', undefined, undefined])
             expect(calls.every((call) => call.init.redirect === 'manual')).toBe(true)
             expect(first.bodyUsed).toBe(true)
+        })
+
+        it('drops credential headers at another origin, whatever their case', async () => {
+            const { fetch, calls } = stubFetch(
+                redirect('/api/v1/files/1'),
+                redirect('https://cdn.example.net/f/1'),
+                new Response('file contents'),
+            )
+            const client = createClient(fetch, {
+                token: undefined,
+                headers: { authorization: 'Custom credentials', 'X-Client': 'example-cli' },
+            })
+
+            await client.download({
+                path: 'files/1/download',
+                headers: { Cookie: 'session=1', 'PROXY-AUTHORIZATION': 'Basic proxy' },
+            })
+
+            const sent = {
+                authorization: 'Custom credentials',
+                'X-Client': 'example-cli',
+                Cookie: 'session=1',
+                'PROXY-AUTHORIZATION': 'Basic proxy',
+            }
+            expect(calls.map((call) => call.init.headers)).toEqual([
+                sent,
+                sent,
+                { 'X-Client': 'example-cli' },
+            ])
         })
 
         it('lets the fetch follow an opaque redirect itself, with the token it had', async () => {
@@ -1189,6 +1222,24 @@ describe('createApiClient', () => {
             expect(onUnauthorized).toHaveBeenCalledTimes(1)
             expect(calls[2].url).toBe('https://api.example.com/api/v1/files/1')
             expect(calls[2].init.headers).toMatchObject({ Authorization: 'Bearer fresh-token' })
+        })
+
+        it('leaves the token alone after a 401 from where an opaque redirect led', async () => {
+            const opaque = {
+                ok: false,
+                status: 0,
+                statusText: '',
+                headers: new Headers(),
+                body: null,
+                text: async () => '',
+            } as unknown as Response
+            const onUnauthorized = vi.fn(async () => true)
+            const { fetch } = stubFetch(opaque, new Response('expired link', { status: 401 }))
+
+            await expect(
+                createClient(fetch, { onUnauthorized }).download({ path: 'files/1' }),
+            ).rejects.toMatchObject({ httpStatusCode: 401 })
+            expect(onUnauthorized).not.toHaveBeenCalled()
         })
 
         it('leaves the token alone after a 401 from an origin it was not sent to', async () => {

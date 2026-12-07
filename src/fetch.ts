@@ -28,6 +28,10 @@ export type FetchResponse = {
 /**
  * The fetch the core sends requests through. The global `fetch` is one, and so
  * is anything with its signature.
+ *
+ * It should honour `redirect: 'manual'` as `fetch` does, returning a redirect
+ * response rather than following it: the API client's `download()` follows
+ * redirects itself so that it can drop credentials at a change of origin.
  */
 export type Fetch = (url: string, init?: FetchInit) => Promise<FetchResponse>
 
@@ -46,7 +50,10 @@ export type CustomFetchResponse = {
     arrayBuffer?: () => Promise<ArrayBuffer>
 }
 
-/** A fetch for hosts whose HTTP client doesn't return a standard `Response`. */
+/**
+ * A fetch for hosts whose HTTP client doesn't return a standard `Response`.
+ * Like a {@link Fetch}, it should honour `redirect: 'manual'`.
+ */
 export type CustomFetch = (url: string, options?: FetchInit) => Promise<CustomFetchResponse>
 
 /**

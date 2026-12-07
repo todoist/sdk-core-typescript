@@ -72,6 +72,20 @@ describe('toFilePart', () => {
         )
     })
 
+    it('takes only the bytes a view covers, as in a pooled Node Buffer', async () => {
+        const bytes = new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)
+
+        const part = toFilePart(bytes, { fileName: 'data.bin' })
+
+        expect(part.size).toBe(3)
+        expect(new Uint8Array(await (part.content as Blob).arrayBuffer())).toEqual(
+            new Uint8Array([1, 2, 3]),
+        )
+        expect(
+            await (toFilePart(Buffer.from('hello'), { fileName: 'a.txt' }).content as Blob).text(),
+        ).toBe('hello')
+    })
+
     it('keeps a stream as it is, with no size', () => {
         const stream = streamOf('hello')
 
@@ -104,7 +118,7 @@ describe('toFilePart', () => {
         )
     })
 
-    it.each(['notes', 'notes.unknown', 'archive.'])(
+    it.each(['notes', 'notes.unknown', 'archive.', 'x.constructor', 'x.__proto__', 'x.toString'])(
         'falls back to application/octet-stream for %s',
         (fileName) => {
             expect(toFilePart(new Blob(['a']), { fileName }).type).toBe('application/octet-stream')
@@ -226,15 +240,28 @@ describe('createMultipartBody', () => {
         expect(form.get('note')).toBe('Hello')
     })
 
-    it('cancels the file’s stream when the body is cancelled', async () => {
+    it('leaves the file’s stream unlocked until the body is read', async () => {
+        const source = new ReadableStream<Uint8Array>()
+
+        createMultipartBody({ file: toFilePart(source, { fileName: 'a.bin' }) })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        expect(source.locked).toBe(false)
+    })
+
+    it.each([
+        ['before', false],
+        ['after', true],
+    ])('cancels the file’s stream when the body is cancelled %s it is read', async (_, read) => {
         const cancel = vi.fn()
         const source = new ReadableStream<Uint8Array>({ cancel })
-        const multipart = createMultipartBody({
-            file: toFilePart(source, { fileName: 'a.bin' }),
-        })
+        const body = createMultipartBody({ file: toFilePart(source, { fileName: 'a.bin' }) })
+            .body as ReadableStream<Uint8Array>
+        const reader = body.getReader()
+        if (read) await reader.read()
         const reason = new Error('Upload cancelled')
 
-        await (multipart.body as ReadableStream<Uint8Array>).cancel(reason)
+        await reader.cancel(reason)
 
         expect(cancel).toHaveBeenCalledWith(reason)
     })
