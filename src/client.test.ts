@@ -17,14 +17,6 @@ function stubFetch(...answers: (Response | Error)[]) {
     return { fetch, calls }
 }
 
-function json(body: unknown, init: ResponseInit = {}): Response {
-    return new Response(JSON.stringify(body), {
-        status: 200,
-        ...init,
-        headers: { 'Content-Type': 'application/json', ...init.headers },
-    })
-}
-
 class ExampleRequestError extends ApiRequestError {
     constructor(message: string, init?: ConstructorParameters<typeof ApiRequestError>[1]) {
         super(message, init)
@@ -61,7 +53,7 @@ describe('createApiClient', () => {
         }
 
         it('sends a GET with its query and headers, and returns the body as it came', async () => {
-            const { fetch, calls } = stubFetch(json({ workspaceId: 1, raw_field: 2 }))
+            const { fetch, calls } = stubFetch(Response.json({ workspaceId: 1, raw_field: 2 }))
 
             const data = await createClient(fetch).request({
                 method: 'GET',
@@ -84,7 +76,7 @@ describe('createApiClient', () => {
         })
 
         it('sends a body as JSON with its keys unchanged and no generated request id', async () => {
-            const { fetch, calls } = stubFetch(json({ id: 'w1' }, { status: 201 }))
+            const { fetch, calls } = stubFetch(Response.json({ id: 'w1' }, { status: 201 }))
 
             await createClient(fetch).request({
                 method: 'POST',
@@ -103,7 +95,7 @@ describe('createApiClient', () => {
 
         it('rejects an error status with the SDK error, carrying the body and request id', async () => {
             const { fetch } = stubFetch(
-                json(
+                Response.json(
                     { error: 'Not found', error_code: 404 },
                     { status: 404, headers: { 'X-Request-Id': 'req-1' } },
                 ),
@@ -174,7 +166,7 @@ describe('createApiClient', () => {
 
         it('converts the query to snake_case and the response to camelCase', async () => {
             const { fetch, calls } = stubFetch(
-                json({
+                Response.json({
                     results: [{ project_id: 'p1', property_settings: { due_date: 1 } }],
                     next_cursor: null,
                 }),
@@ -197,7 +189,7 @@ describe('createApiClient', () => {
         })
 
         it('converts the body to snake_case and generates a request id for a POST', async () => {
-            const { fetch, calls } = stubFetch(json({ id: 't1', due_date: null }))
+            const { fetch, calls } = stubFetch(Response.json({ id: 't1', due_date: null }))
 
             const data = await createClient(fetch).request({
                 method: 'POST',
@@ -213,15 +205,17 @@ describe('createApiClient', () => {
             expect(calls[0].init.body).toBe(
                 '{"content":"Buy milk","due_datetime":"2026-12-07T10:00:00.000Z","property_settings":{"dueDate":1}}',
             )
-            const headers = calls[0].init.headers as Record<string, string>
-            expect(Object.keys(headers)).toEqual(['Content-Type', 'Authorization', 'X-Request-Id'])
-            expect(headers['X-Request-Id']).toMatch(
-                /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-            )
+            expect(calls[0].init.headers).toEqual({
+                'Content-Type': 'application/json',
+                Authorization: 'Bearer secret',
+                'X-Request-Id': expect.stringMatching(
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+                ),
+            })
         })
 
         it('sends no generated request id where the policy skips the URL, but sends the caller’s', async () => {
-            const { fetch, calls } = stubFetch(json({}), json({}))
+            const { fetch, calls } = stubFetch(Response.json({}), Response.json({}))
             const client = createClient(fetch)
 
             await client.request({ method: 'POST', path: 'sync', body: { commands: [] } })
@@ -238,7 +232,7 @@ describe('createApiClient', () => {
 
         it('keeps the identifiers of opaqueKeyMaps in both directions', async () => {
             const { fetch, calls } = stubFetch(
-                json({
+                Response.json({
                     sync_status: { '9a1c-uuid': { error_tag: 'INVALID' } },
                     temp_id_mapping: { temp_1: 't1' },
                 }),
@@ -270,11 +264,15 @@ describe('createApiClient', () => {
             expect(data).toBeUndefined()
             expect(calls[0].init.method).toBe('DELETE')
             expect(calls[0].init.body).toBe('{"label_names":["home"]}')
+            expect(calls[0].init.headers).toEqual({
+                'Content-Type': 'application/json',
+                Authorization: 'Bearer secret',
+            })
         })
 
         it('keeps the error body as the API sent it', async () => {
             const { fetch } = stubFetch(
-                json(
+                Response.json(
                     { error_tag: 'INVALID_ARGUMENT', error_extra: { retry_after: 5 } },
                     { status: 400 },
                 ),
@@ -293,7 +291,7 @@ describe('createApiClient', () => {
 
     describe('authentication', () => {
         it('asks a token provider before every request and sends no header when it has none', async () => {
-            const { fetch, calls } = stubFetch(json({}), json({}))
+            const { fetch, calls } = stubFetch(Response.json({}), Response.json({}))
             const tokens = ['first', undefined]
             const client = createApiClient({
                 baseUrl: 'https://api.example.com',
@@ -309,7 +307,7 @@ describe('createApiClient', () => {
         })
 
         it('sends no token on a request with auth: false', async () => {
-            const { fetch, calls } = stubFetch(json({}))
+            const { fetch, calls } = stubFetch(Response.json({}))
             const client = createApiClient({
                 baseUrl: 'https://api.example.com',
                 fetch,
@@ -323,8 +321,8 @@ describe('createApiClient', () => {
 
         it('sends a request once more with a new token when onUnauthorized resolves true', async () => {
             const { fetch, calls } = stubFetch(
-                json({ error: 'expired' }, { status: 401 }),
-                json({ id: 1 }),
+                Response.json({ error: 'expired' }, { status: 401 }),
+                Response.json({ id: 1 }),
             )
             let token = 'expired-token'
             const onUnauthorized = vi.fn(async () => {
@@ -358,9 +356,9 @@ describe('createApiClient', () => {
 
         it('rejects with the 401 when onUnauthorized resolves false, or the retry is refused too', async () => {
             const { fetch, calls } = stubFetch(
-                json({}, { status: 401 }),
-                json({}, { status: 401 }),
-                json({}, { status: 401 }),
+                Response.json({}, { status: 401 }),
+                Response.json({}, { status: 401 }),
+                Response.json({}, { status: 401 }),
             )
             const onUnauthorized = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
             const client = createApiClient({
@@ -388,25 +386,68 @@ describe('createApiClient', () => {
             ])
         })
 
-        it('does not call onUnauthorized for a request sent without the token', async () => {
-            const { fetch } = stubFetch(json({}, { status: 401 }))
-            const onUnauthorized = vi.fn(async () => true)
+        it('sends the token only to the client’s origin, unless the request asks for it', async () => {
+            const { fetch, calls } = stubFetch(
+                Response.json({}),
+                Response.json({}),
+                Response.json({}),
+            )
             const client = createApiClient({
-                baseUrl: 'https://api.example.com',
+                baseUrl: 'https://api.example.com/api/v1',
                 fetch,
-                onUnauthorized,
+                token: 'secret',
             })
 
-            await expect(
-                client.request({ method: 'GET', path: 'public', auth: false }),
-            ).rejects.toMatchObject({ httpStatusCode: 401 })
-            expect(onUnauthorized).not.toHaveBeenCalled()
+            await client.request({
+                method: 'GET',
+                path: 'items',
+                baseUrl: 'https://api.example.com/sync/v9',
+            })
+            await client.request({
+                method: 'PUT',
+                path: 'upload',
+                baseUrl: 'https://files.example.com',
+            })
+            await client.request({
+                method: 'GET',
+                path: 'attachment',
+                baseUrl: 'https://files.example.com',
+                auth: true,
+            })
+
+            expect(calls.map((call) => call.init.headers)).toEqual([
+                { Authorization: 'Bearer secret' },
+                {},
+                { Authorization: 'Bearer secret' },
+            ])
         })
+
+        it.each([
+            ['with auth: false', { auth: false }],
+            ['to another origin', { baseUrl: 'https://files.example.com' }],
+        ])(
+            'does not call onUnauthorized for a request sent without the token %s',
+            async (_case, request) => {
+                const { fetch } = stubFetch(Response.json({}, { status: 401 }))
+                const onUnauthorized = vi.fn(async () => true)
+                const client = createApiClient({
+                    baseUrl: 'https://api.example.com',
+                    fetch,
+                    token: 'secret',
+                    onUnauthorized,
+                })
+
+                await expect(
+                    client.request({ method: 'GET', path: 'public', ...request }),
+                ).rejects.toMatchObject({ httpStatusCode: 401 })
+                expect(onUnauthorized).not.toHaveBeenCalled()
+            },
+        )
     })
 
     describe('headers', () => {
         it('lets request headers override the client’s, and never the body type, token or request id', async () => {
-            const { fetch, calls } = stubFetch(json({}))
+            const { fetch, calls } = stubFetch(Response.json({}))
             const client = createApiClient({
                 baseUrl: 'https://api.example.com',
                 fetch,
@@ -444,7 +485,7 @@ describe('createApiClient', () => {
 
     describe('bodies', () => {
         it('sends a form body with the client’s array format', async () => {
-            const { fetch, calls } = stubFetch(json({}))
+            const { fetch, calls } = stubFetch(Response.json({}))
             const client = createApiClient({
                 baseUrl: 'https://api.example.com',
                 fetch,
@@ -478,13 +519,13 @@ describe('createApiClient', () => {
 
     describe('responses', () => {
         it('unwraps an envelope before converting keys, unless the request turns it off', async () => {
-            const envelope = { data: [{ doc_id: 1 }], pagination: { next_offset: 25 } }
-            const { fetch } = stubFetch(json(envelope), json(envelope))
+            const envelope = { result_data: [{ doc_id: 1 }], pagination: { next_offset: 25 } }
+            const { fetch } = stubFetch(Response.json(envelope), Response.json(envelope))
             const client = createApiClient({
                 baseUrl: 'https://api.example.com',
                 fetch,
                 keyCase: 'snake_case',
-                unwrap: (body) => (body as { data: unknown }).data,
+                unwrap: (body) => (body as { result_data: unknown }).result_data,
             })
 
             await expect(
@@ -492,7 +533,7 @@ describe('createApiClient', () => {
             ).resolves.toEqual([{ docId: 1 }])
             await expect(
                 client.request({ method: 'POST', path: 'documents.list', unwrap: false }),
-            ).resolves.toEqual({ data: [{ docId: 1 }], pagination: { nextOffset: 25 } })
+            ).resolves.toEqual({ resultData: [{ docId: 1 }], pagination: { nextOffset: 25 } })
         })
 
         it('does not unwrap an empty body', async () => {
@@ -512,7 +553,10 @@ describe('createApiClient', () => {
         })
 
         it('parses the converted data, and throws the parser’s error as it is', async () => {
-            const { fetch } = stubFetch(json({ user_id: 1 }), json({ user_id: 'x' }))
+            const { fetch } = stubFetch(
+                Response.json({ user_id: 1 }),
+                Response.json({ user_id: 'x' }),
+            )
             const parseError = new Error('Expected a number')
             const parser = {
                 parse(data: unknown): { userId: number } {
@@ -559,7 +603,7 @@ describe('createApiClient', () => {
         })
 
         it('still reads the body of an error response when the request ignores bodies', async () => {
-            const { fetch } = stubFetch(json({ error: 'Forbidden' }, { status: 403 }))
+            const { fetch } = stubFetch(Response.json({ error: 'Forbidden' }, { status: 403 }))
             const client = createApiClient({ baseUrl: 'https://api.example.com', fetch })
 
             await expect(
@@ -571,7 +615,7 @@ describe('createApiClient', () => {
             ).rejects.toMatchObject({ httpStatusCode: 403, responseData: { error: 'Forbidden' } })
         })
 
-        it('reads nothing from a custom fetch response it ignores', async () => {
+        it('resolves when the body of an ignored custom fetch response fails to read', async () => {
             const text = vi.fn(() => Promise.reject(new Error('body stream failed')))
             const fetch = vi.fn<Fetch>(async () => ({
                 ok: true,
@@ -588,13 +632,12 @@ describe('createApiClient', () => {
             await expect(
                 client.request({ method: 'POST', path: 'a', ignoreResponseBody: true }),
             ).resolves.toBeUndefined()
-            expect(text).not.toHaveBeenCalled()
         })
 
         it('returns the status, headers, request id and trace id with the data', async () => {
             const { fetch } = stubFetch(
-                json({ ok: true }, { status: 201, headers: { 'X-Trace-Id': 'trace-1' } }),
-                json({ ok: true }, { headers: { 'X-Request-Id': 'server-id' } }),
+                Response.json({ ok: true }, { status: 201, headers: { 'X-Trace-Id': 'trace-1' } }),
+                Response.json({ ok: true }, { headers: { 'X-Request-Id': 'server-id' } }),
             )
             const client = createApiClient({ baseUrl: 'https://api.example.com', fetch })
 
@@ -618,7 +661,7 @@ describe('createApiClient', () => {
 
     describe('URLs', () => {
         it('joins the path onto the base URL keeping its path, or onto the request’s base URL', async () => {
-            const { fetch, calls } = stubFetch(json({}), json({}))
+            const { fetch, calls } = stubFetch(Response.json({}), Response.json({}))
             const client = createApiClient({ baseUrl: 'https://api.example.com/api/v1/', fetch })
 
             await client.request({ method: 'GET', path: '/tasks', query: {} })
@@ -729,7 +772,7 @@ describe('createApiClient', () => {
         })
 
         it('retries a GET that got no response, and sends it once with retry: false', async () => {
-            const retrying = stubFetch(fetchFailed(), json({ ok: true }))
+            const retrying = stubFetch(fetchFailed(), Response.json({ ok: true }))
             const once = stubFetch(fetchFailed())
 
             const data = await createApiClient({
@@ -752,7 +795,7 @@ describe('createApiClient', () => {
         })
 
         it('retries a write only when it carries a request id', async () => {
-            const withId = stubFetch(fetchFailed(), json({ ok: true }))
+            const withId = stubFetch(fetchFailed(), Response.json({ ok: true }))
             const withoutId = stubFetch(fetchFailed())
             const options = { baseUrl: 'https://api.example.com', retry: { delay: () => 0 } }
 
@@ -770,8 +813,11 @@ describe('createApiClient', () => {
             expect(error).toBeInstanceOf(NetworkError)
         })
 
-        it('retries a status only when the retry policy asks for it', async () => {
-            const { fetch, calls } = stubFetch(json({}, { status: 503 }), json({ ok: true }))
+        it('retries a status when the retry policy opts in', async () => {
+            const { fetch, calls } = stubFetch(
+                Response.json({}, { status: 503 }),
+                Response.json({ ok: true }),
+            )
             const client = createApiClient({
                 baseUrl: 'https://api.example.com',
                 fetch,
@@ -827,14 +873,47 @@ describe('createApiClient', () => {
                     path: 'a',
                     signal: controller.signal,
                 })
-                await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
-                await new Promise((resolve) => setTimeout(resolve, 0))
+                // The body is being read once a reader holds the stream.
+                await vi.waitFor(() => expect(stalled.locked).toBe(true))
                 controller.abort(reason)
 
                 await expect(request).rejects.toBe(reason)
                 expect(createError).not.toHaveBeenCalled()
             },
         )
+
+        it('rejects with an abort reason that is itself a request error, without wrapping it', async () => {
+            const controller = new AbortController()
+            const fetch = vi.fn<Fetch>(
+                (_url, init) =>
+                    new Promise((_resolve, reject) => {
+                        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+                    }),
+            )
+            const createError = vi.fn(toExampleError)
+            const client = createApiClient({
+                baseUrl: 'https://api.example.com',
+                fetch,
+                createError,
+            })
+            const reason = new NetworkError('Superseded by a newer request')
+
+            const request = client.request({ method: 'GET', path: 'a', signal: controller.signal })
+            controller.abort(reason)
+
+            await expect(request).rejects.toBe(reason)
+            expect(createError).not.toHaveBeenCalled()
+        })
+
+        it('releases the timeout of an ignored response that has no body stream', async () => {
+            vi.useFakeTimers()
+            const { fetch } = stubFetch(new Response(null, { status: 204 }))
+            const client = createApiClient({ baseUrl: 'https://api.example.com', fetch })
+
+            await client.request({ method: 'DELETE', path: 'a', ignoreResponseBody: true })
+
+            await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0))
+        })
 
         it('passes other errors from the fetch through unchanged', async () => {
             const invalid = new TypeError('Invalid URL')

@@ -1,6 +1,6 @@
 import { camelCaseKeys, snakeCaseKeys, type FieldNames } from './case-conversion.js'
 import { ApiRequestError, ArgumentError, NetworkError, type ErrorFactory } from './errors.js'
-import { readResponseBody, type Fetch, type FetchResponse } from './fetch.js'
+import { discardResponseBody, readResponseBody, type Fetch, type FetchResponse } from './fetch.js'
 import { buildHeaders, mergeHeaders, resolveCustomHeaders, type CustomHeaders } from './headers.js'
 import { appendQuery, serializeQuery, type ArrayFormat, type QueryParams } from './query.js'
 import {
@@ -9,12 +9,7 @@ import {
     type HttpMethod,
     type RequestIdPolicy,
 } from './request-id.js'
-import {
-    describeTransportFailure,
-    isTransportFailure,
-    withRetry,
-    type RetryOptions,
-} from './retry.js'
+import { isTransportFailure, toNetworkError, withRetry, type RetryOptions } from './retry.js'
 import { withTimeout } from './timeout.js'
 import { getDefaultFetch } from './transport.js'
 import { joinUrl } from './url.js'
@@ -32,9 +27,10 @@ export type ApiClientOptions = {
     /** The API's base URL. Request paths are joined onto it, keeping its own path. */
     baseUrl: string
     /**
-     * Sent as `Authorization: Bearer <token>`: a fixed token, or a function for
-     * a token that changes, called before every request. No `Authorization`
-     * header is sent when it is missing or returns `undefined`.
+     * Sent as `Authorization: Bearer <token>` to the client's own origin (see a
+     * request's `auth`): a fixed token, or a function for a token that changes,
+     * called before every request. No `Authorization` header is sent when it is
+     * missing or returns `undefined`.
      */
     token?: string | TokenProvider
     /**
@@ -90,7 +86,10 @@ export type RequestOptions<T = unknown> = {
     method: HttpMethod
     /** Joined onto the base URL. Encode caller-supplied segments with `buildPath`. */
     path: string
-    /** Replaces the client's base URL for this request. */
+    /**
+     * Replaces the client's base URL for this request. On another origin the
+     * token isn't sent unless `auth` is `true`.
+     */
     baseUrl?: string
     /** Query parameters. `null` and `undefined` are left out. */
     query?: QueryParams
@@ -105,7 +104,12 @@ export type RequestOptions<T = unknown> = {
     requestId?: string
     /** Replaces the client's timeout for this request. */
     timeout?: number
-    /** `false` sends the request without the token. */
+    /**
+     * Whether to send the token. By default it is sent only to the client's
+     * own origin, so a request pointed at another host, such as a file
+     * server, doesn't carry the API's credentials. `true` sends it wherever
+     * the request goes, and `false` never sends it.
+     */
     auth?: boolean
     /**
      * Fields of the top-level object whose value is a map keyed by identifiers.
@@ -151,6 +155,7 @@ type PreparedRequest = {
     body: string | undefined
     headers: Record<string, string>
     requestId: string | undefined
+    withToken: boolean
 }
 
 /**
@@ -198,14 +203,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
             args.headers,
             contentType === undefined ? undefined : { 'Content-Type': contentType },
         )
-        return { method: args.method, url, body, headers, requestId }
+        const withToken = args.auth ?? originOf(url) === originOf(options.baseUrl)
+        return { method: args.method, url, body, headers, requestId, withToken }
     }
 
     async function sendOnce(
         prepared: PreparedRequest,
         args: RequestOptions<unknown>,
     ): Promise<FetchResponse> {
-        const authToken = args.auth === false ? undefined : await resolveToken(options.token)
+        const authToken = prepared.withToken ? await resolveToken(options.token) : undefined
         const headers = buildHeaders({
             defaults: prepared.headers,
             authToken,
@@ -220,8 +226,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
                 timeout: args.timeout,
             })
         } catch (error) {
-            // A NetworkError. Anything else, the caller's abort reason included, is thrown as it is.
-            throw error instanceof ApiRequestError ? createError(error) : error
+            // The caller's reason as it is, even one that is itself a request error.
+            if (args.signal?.aborted) throw args.signal.reason
+            throw error instanceof NetworkError ? createError(error) : error
         }
     }
 
@@ -233,12 +240,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
             // the `TimeoutError` of `AbortSignal.timeout()`.
             if (signal?.aborted) throw signal.reason
             if (!isTransportFailure(error)) throw error
-            throw createError(
-                new NetworkError(describeTransportFailure(error, 1), {
-                    cause: error,
-                    timedOut: error.name === 'TimeoutError',
-                }),
-            )
+            // Counted as one attempt: a retry policy that retried a status before this
+            // response doesn't report how many sends it took.
+            throw createError(toNetworkError(error, 1))
         }
     }
 
@@ -277,7 +281,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         const prepared = prepare(args)
         let response = await sendOnce(prepared, args)
 
-        if (response.status === UNAUTHORIZED && options.onUnauthorized && args.auth !== false) {
+        if (response.status === UNAUTHORIZED && options.onUnauthorized && prepared.withToken) {
             const error = await toStatusError(response, args.signal)
             if (!(await options.onUnauthorized(error))) throw createError(error)
             response = await sendOnce(prepared, args)
@@ -301,14 +305,21 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
 }
 
-/**
- * Releases the connection a response holds without reading its body, and with
- * it the timeout's timer. A response from a `CustomFetch` has no stream to
- * cancel; its timer ends on its own.
- */
 function discardBody<T>(response: FetchResponse): T {
-    response.body?.cancel().catch(() => undefined)
+    discardResponseBody(response)
     return undefined as T
+}
+
+/**
+ * The URL's origin. A relative URL resolves against the page, so every relative
+ * URL counts as the same origin.
+ */
+function originOf(url: string): string {
+    try {
+        return new URL(url).origin
+    } catch {
+        return ''
+    }
 }
 
 async function resolveToken(token: ApiClientOptions['token']): Promise<string | undefined> {

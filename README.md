@@ -146,7 +146,7 @@ const task = await client.request({
 Client options:
 
 - `baseUrl`, required. Paths are joined onto it with `joinUrl`, so its own path is kept.
-- `token`: a string, or a function called before every request for a token that changes. Sent as `Authorization: Bearer <token>`, and left out when missing. `onUnauthorized(error)` is called when the API answers with a 401: resolve `true` once the token is refreshed and the request is sent once more, with a new token from `token`.
+- `token`: a string, or a function called before every request for a token that changes. Sent as `Authorization: Bearer <token>` to the client's own origin, and left out when missing. `onUnauthorized(error)` is called when the API answers with a 401: resolve `true` once the token is refreshed and the request is sent once more, with a new token from `token`.
 - `fetch` (default `getDefaultFetch()`), `timeout` per attempt (30 seconds by default, `0` for none) and `retry`, the `withRetry` options or `false` to send each request once.
 - `keyCase: 'snake_case'` converts request bodies and query parameters to snake_case and response bodies to camelCase, with `verbatimKeys` (see Key casing). The default, `camelCase`, sends and returns keys as they are.
 - `arrayFormat` for arrays in a query string or a form body: `repeat` unless set.
@@ -158,7 +158,8 @@ Client options:
 Request options: `method`, `path`, `query`, `body`, `headers`, `signal`, `requestId`, `timeout`, plus:
 
 - `bodyType: 'form'` sends an object body as `application/x-www-form-urlencoded` rather than JSON. A body sets `Content-Type`, which no other header can override; a request without one sends no `Content-Type`.
-- `baseUrl` replaces the client's for one request, `auth: false` sends it without the token, and `unwrap` replaces the client's (`false` returns the whole body).
+- `baseUrl` replaces the client's for one request, and `unwrap` replaces the client's (`false` returns the whole body).
+- `auth`: by default the token goes only to the client's own origin, so a request whose `baseUrl` points at another host, such as a file server, doesn't carry the API's credentials. `auth: true` sends it wherever the request goes, and `auth: false` never sends it. `onUnauthorized` is called only for a request that carried the token.
 - `opaqueKeyMaps` (see Key casing), in both directions.
 - `parse`: anything with a `parse(data)` method, such as a zod schema, called with the converted data. Its errors are thrown as they are.
 - `ignoreResponseBody: true` resolves on a successful response without reading its body (the data is `undefined`), for an endpoint whose body the SDK has no use for. An error response's body is still read.
@@ -167,7 +168,7 @@ Headers are merged in this order, each overriding the ones before, whatever thei
 
 `request(options)` resolves to the data: the parsed JSON body, its text when it isn't JSON, or `undefined` when it is empty. `requestWithResponse(options)` resolves to `{ data, status, headers, requestId, traceId }`, where `requestId` is the response's `X-Request-Id` or else the one sent, and `traceId` the response's `X-Trace-Id`.
 
-A response with an error status rejects with an `ApiRequestError` whose `responseData` is the body as the API sent it, unconverted. A request that got no response, or whose body stopped arriving, rejects with a `NetworkError`. Both go through `createError`. Aborting `signal` rejects with its reason, and errors from `parse`, `token` and `onUnauthorized`, or from the fetch for any other reason, are thrown as they are.
+A response with an error status rejects with an `ApiRequestError` whose `responseData` is the body as the API sent it, unconverted (`undefined` when it couldn't be read). A request that got no response, or a successful response whose body stopped arriving, rejects with a `NetworkError`. Both go through `createError`. Aborting `signal` rejects with its reason, and errors from `parse`, `token` and `onUnauthorized`, or from the fetch for any other reason, are thrown as they are.
 
 ## Development
 
