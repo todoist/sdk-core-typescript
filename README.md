@@ -21,7 +21,7 @@ You won't usually install it yourself: the SDKs depend on it.
 
 ## API
 
-Everything is exported from the package root, and works in Node and in browser bundles.
+Everything is exported from the package root, and works in Node and in browser bundles. The package depends on [undici](https://github.com/nodejs/undici), which it loads only in Node: its `browser` field keeps undici out of browser bundles.
 
 ### Errors
 
@@ -73,6 +73,14 @@ Set `name` in the constructor: minifiers rename classes, so the class name can't
 - `mergeHeaders(...records)` merges header records, a later record replacing a header of the same name in any case. `resolveCustomHeaders(custom)` turns the `custom` option into a record.
 - `resolveRequestId({ method, url, requestId, policy })` returns the caller's request id when there is one. Otherwise it generates one (a version 4 UUID) when the policy covers the request: by default every `POST`. `policy.methods` changes the methods, `policy.skip` lists URL patterns that never get one (such as an API whose CORS rules don't allow the header), and `policy: false` turns generation off.
 - `generateRequestId()` returns a random version 4 UUID, in browsers too when the page isn't served over HTTPS.
+
+### Sending requests
+
+- `Fetch` is the function the core sends requests through: `(url, init) => Promise<FetchResponse>`. The global `fetch` is one. `init` takes the standard options plus `timeout` in milliseconds, which a real `fetch` ignores and a host whose HTTP client can't abort a request can enforce itself.
+- `getDefaultFetch({ keepAliveTimeout })` is the fetch to use when an SDK isn't given one. In Node it sends requests through undici, honouring `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, decoding gzip, deflate, br and zstd bodies, and sending a global `FormData` as multipart. Elsewhere it is the global `fetch`. `keepAliveTimeout` is how long an idle connection stays open, in milliseconds (undici's default when unset); a CLI passes `1` so its process exits as soon as its last request is done. Clients asking for the same setting share a connection pool, which `closeDefaultTransports()` closes.
+- `withTimeout(fetch, defaultTimeoutMs)` gives each request a timeout: `init.timeout` when set, otherwise the default, and none when both are missing or 0. It covers reading the body too. A request that runs out of time rejects with a `TimeoutError` (with `timeoutMs`), even when the fetch ignores its signal; aborting the caller's own `signal` rejects with the caller's reason.
+- `fromCustomFetch(customFetch)` adapts a `CustomFetch`, whose response has headers as a plain record and no body stream, to a `Fetch`. Reading a binary body through it needs the custom response's `arrayBuffer()`.
+- `readResponseBody(response)` reads a body as `undefined` when empty, the parsed value when it is JSON, and the text otherwise.
 
 ## Development
 

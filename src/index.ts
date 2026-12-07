@@ -7,6 +7,15 @@ export {
     type NetworkErrorInit,
 } from './errors.js'
 export {
+    fromCustomFetch,
+    readResponseBody,
+    type CustomFetch,
+    type CustomFetchResponse,
+    type Fetch,
+    type FetchInit,
+    type FetchResponse,
+} from './fetch.js'
+export {
     buildHeaders,
     mergeHeaders,
     resolveCustomHeaders,
@@ -29,3 +38,5 @@ export {
     type ResolveRequestIdArgs,
 } from './request-id.js'
 export { buildPath, encodePathSegment, joinUrl } from './url.js'
+export { TimeoutError, withTimeout } from './timeout.js'
+export { closeDefaultTransports, getDefaultFetch, type DefaultFetchOptions } from './transport.js'

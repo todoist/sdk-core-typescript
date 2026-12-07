@@ -11,7 +11,7 @@
 `@todoist/automations-sdk`). It is **not an SDK**: it holds the plumbing each SDK would
 otherwise copy, and takes everything product-specific as options.
 
-ESM-only · Node ≥ 24 and browser bundles · vitest · oxlint + oxfmt · semantic-release.
+ESM-only · Node ≥ 24 and browser bundles (`package.json#browser` maps `undici` to `false`) · vitest · oxlint + oxfmt · semantic-release.
 
 Compiled to ES2020, so browser bundles that don't transpile their dependencies can still use it.
 
@@ -43,9 +43,9 @@ Compiled to ES2020, so browser bundles that don't transpile their dependencies c
 
 ## Public API surface (`package.json#exports`)
 
-| Subpath    | Provides                                                    |
-| ---------- | ----------------------------------------------------------- |
-| `.` (root) | Errors, URL and query building, header merging, request ids |
+| Subpath    | Provides                                                                                      |
+| ---------- | --------------------------------------------------------------------------------------------- |
+| `.` (root) | Errors, URL and query building, header merging, request ids, the fetch transport and timeouts |
 
 ## `src/` tree
 
@@ -56,7 +56,11 @@ src/
 ├─ url.ts                 # joinUrl, buildPath, encodePathSegment
 ├─ query.ts               # serializeQuery, appendQuery (json / comma / repeat arrays)
 ├─ headers.ts             # mergeHeaders, buildHeaders (token and request id win)
-└─ request-id.ts          # HttpMethod, request-id policy, UUID v4 generator
+├─ request-id.ts          # HttpMethod, request-id policy, UUID v4 generator
+├─ fetch.ts               # Fetch / FetchResponse types, fromCustomFetch, readResponseBody
+├─ timeout.ts             # withTimeout, TimeoutError
+├─ transport.ts           # getDefaultFetch: lazy undici (proxy env, decompression), closeDefaultTransports
+└─ browser-bundle.test.ts # Bundles the root entry for the browser (rolldown): no undici
 ```
 
 ## CI
