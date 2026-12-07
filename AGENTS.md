@@ -74,6 +74,8 @@ The SDKs run in Node and are bundled for browsers, so code the root entry reache
 
 Each runtime dependency added here becomes a dependency of every SDK and lands in their users' bundles. Prefer the platform (`fetch`, `URL`, `AbortSignal`) and say in the PR why a dependency is worth it.
 
+`./testing` imports msw and vitest, which are devDependencies here and never dependencies or peers: npm installs a peer of a production dependency in production, so declaring them would put both in every app that uses an SDK. Only `src/testing/` imports them.
+
 ## Code style
 
 - **Prefer `type` over `interface`.** Use `type` aliases for every object-shape declaration we own. `interface` is reserved for the rare case where declaration merging is genuinely needed (none today).

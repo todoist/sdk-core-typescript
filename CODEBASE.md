@@ -43,9 +43,10 @@ Compiled to ES2020, so browser bundles that don't transpile their dependencies c
 
 ## Public API surface (`package.json#exports`)
 
-| Subpath    | Provides                                                                                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.` (root) | The API client, and the pieces it is built from: errors, URL and query building, key casing, header merging, request ids, the fetch transport, timeouts and retries |
+| Subpath     | Provides                                                                                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.` (root)  | The API client, and the pieces it is built from: errors, URL and query building, key casing, header merging, request ids, the fetch transport, timeouts and retries                                         |
+| `./testing` | For the SDKs' own tests: `setupApiMock` (an msw server with vitest hooks, response and error mocks, request capture) and `routeDefaultFetchToGlobal`. Imports msw and vitest from the SDK's devDependencies |
 
 ## `src/` tree
 
@@ -60,10 +61,13 @@ src/
 ├─ request-id.ts          # HttpMethod, request-id policy, UUID v4 generator
 ├─ fetch.ts               # Fetch / FetchResponse types, fromCustomFetch, readResponseBody
 ├─ timeout.ts             # withTimeout, TimeoutError
-├─ transport.ts           # getDefaultFetch: lazy undici (proxy env, decompression), closeDefaultTransports
+├─ transport.ts           # getDefaultFetch: lazy undici (proxy env, decompression), closeDefaultTransports, routeDefaultFetchToGlobal
 ├─ retry.ts               # withRetry (network failures, idempotent writes, opt-in statuses), isNetworkError
 ├─ client.ts              # createApiClient: composes the modules above into one API's client
-└─ browser-bundle.test.ts # Bundles the root entry for the browser (rolldown): no undici
+├─ browser-bundle.test.ts # Bundles the root entry for the browser (rolldown): no undici
+└─ testing/               # ./testing subpath, for the SDKs' own tests
+   ├─ index.ts            # ./testing barrel
+   └─ api-mock.ts         # setupApiMock: msw server, vitest hooks, mocks, request capture
 ```
 
 ## CI

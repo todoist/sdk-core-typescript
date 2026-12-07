@@ -5,6 +5,7 @@ import { TimeoutError, withTimeout } from './timeout.js'
 import {
     closeDefaultTransports,
     getDefaultFetch,
+    routeDefaultFetchToGlobal,
     suppressExperimentalWarnings,
 } from './transport.js'
 
@@ -267,6 +268,53 @@ describe('getDefaultFetch outside Node', () => {
             expect(await response.json()).toEqual({ id: '1' })
             expect(globalFetch).toHaveBeenCalledWith('https://example.com/tasks', { method: 'GET' })
         } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+})
+
+describe('routeDefaultFetchToGlobal', () => {
+    it('sends Node requests through the global fetch until it is undone', async () => {
+        const globalFetch = vi.fn(async () => new Response('{"id":"1"}'))
+        vi.stubGlobal('fetch', globalFetch)
+        const fetch = getDefaultFetch()
+        const restore = routeDefaultFetchToGlobal()
+
+        try {
+            const routed = await fetch(`${baseUrl}/json`, { method: 'GET' })
+            expect(await routed.json()).toEqual({ id: '1' })
+            expect(globalFetch).toHaveBeenCalledWith(`${baseUrl}/json`, { method: 'GET' })
+
+            restore()
+            const direct = await fetch(`${baseUrl}/json`)
+            expect(await direct.json()).toEqual(PAYLOAD)
+            expect(globalFetch).toHaveBeenCalledTimes(1)
+        } finally {
+            restore()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('stays routed until every caller has undone it, however often each one does', async () => {
+        const globalFetch = vi.fn(async () => new Response('{"id":"1"}'))
+        vi.stubGlobal('fetch', globalFetch)
+        const fetch = getDefaultFetch()
+        const restoreFirst = routeDefaultFetchToGlobal()
+        const restoreSecond = routeDefaultFetchToGlobal()
+
+        try {
+            restoreFirst()
+            restoreFirst()
+            await fetch(`${baseUrl}/json`)
+            expect(globalFetch).toHaveBeenCalledTimes(1)
+
+            restoreSecond()
+            const direct = await fetch(`${baseUrl}/json`)
+            expect(await direct.json()).toEqual(PAYLOAD)
+            expect(globalFetch).toHaveBeenCalledTimes(1)
+        } finally {
+            restoreFirst()
+            restoreSecond()
             vi.unstubAllGlobals()
         }
     })
