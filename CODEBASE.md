@@ -83,4 +83,5 @@ src/
 - `lint.yml`: type check, oxlint and oxfmt on pull requests.
 - `test.yml`: build and tests on Node 24 and 26, on pull requests and before each release.
 - `check-semantic-pull-request.yml`: the PR title follows Conventional Commits.
-- `release.yml`: semantic-release; publishes to npm with provenance and tags the release.
+- `release.yml`: semantic-release; publishes to npm with provenance, tags the release, then publishes the same tarball to GitHub Packages.
+- `mirror-github-packages.yml`: started by hand, copies a version npm has to GitHub Packages when the release missed it.

@@ -146,7 +146,7 @@ Your part: answer the decision questions, and read the evidence report, especial
 
 ## Releases
 
-semantic-release publishes from `main` on every merge, and a pre-release from `next`. Until npm trusted publishing is set up for `@todoist/sdk-core`, `release.yml` runs only when started by hand (`workflow_dispatch`). The release job runs only after `test.yml`'s tests pass on the pushed commit. A release publishes to npm, tags `v<version>` and writes a GitHub release; it commits nothing back to `main`, which requires signed commits. The squash-merged PR title decides whether anything ships: `feat:`, `fix:`, `perf:` and any breaking change (`!`) release; `chore:`, `ci:`, `docs:`, `test:` and `refactor:` do not. Changes to the agent tooling use `chore:` or `ci:`, so they never publish a new version. No path filter is needed.
+semantic-release publishes from `main` on every merge, and a pre-release from `next`. The release job runs only after `test.yml`'s tests pass on the pushed commit. A release publishes to npm, tags `v<version>` and writes a GitHub release, then publishes the same tarball to GitHub Packages for projects that read the `@todoist` scope from there; `mirror-github-packages.yml`, started by hand, covers a version that step missed. It commits nothing back to `main`, which requires signed commits. The squash-merged PR title decides whether anything ships: `feat:`, `fix:`, `perf:` and any breaking change (`!`) release; `chore:`, `ci:`, `docs:`, `test:` and `refactor:` do not. Changes to the agent tooling use `chore:` or `ci:`, so they never publish a new version. No path filter is needed.
 
 ## What fails open
 
