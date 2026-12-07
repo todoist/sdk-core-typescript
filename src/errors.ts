@@ -140,7 +140,7 @@ const HTTP_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} G
  * Reads a `Retry-After` header, which is either a number of seconds or an HTTP
  * date. A date in the past means "now", so it reads as 0.
  */
-function parseRetryAfter(value: string | null): number | undefined {
+export function parseRetryAfter(value: string | null): number | undefined {
     if (value === null) return undefined
     const trimmed = value.trim()
     if (/^\d+$/.test(trimmed)) {
