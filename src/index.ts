@@ -40,3 +40,4 @@ export {
 export { buildPath, encodePathSegment, joinUrl } from './url.js'
 export { TimeoutError, withTimeout } from './timeout.js'
 export { closeDefaultTransports, getDefaultFetch, type DefaultFetchOptions } from './transport.js'
+export { DEFAULT_RETRY_STATUSES, isNetworkError, withRetry, type RetryOptions } from './retry.js'

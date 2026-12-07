@@ -82,6 +82,18 @@ Set `name` in the constructor: minifiers rename classes, so the class name can't
 - `fromCustomFetch(customFetch)` adapts a `CustomFetch`, whose response has headers as a plain record and no body stream, to a `Fetch`. Reading a binary body through it needs the custom response's `arrayBuffer()`.
 - `readResponseBody(response)` reads a body as `undefined` when empty, the parsed value when it is JSON, and the text otherwise.
 
+### Retries
+
+`withRetry(fetch, options)` sends a request again when it got no response. Wrap `withTimeout` inside it so each attempt gets its own timeout: `withRetry(withTimeout(getDefaultFetch(), 30_000))`.
+
+- By default only network failures are retried: `fetch failed`, a `TimeoutError`, or a connection error such as `ECONNRESET` or `UND_ERR_SOCKET` anywhere in the error's `cause` chain. Up to `retries` times (3 by default), waiting 100ms, 400ms, 1.6s and then 2s at most between attempts, each cut by up to half at random (`delay` replaces this).
+- A write (`POST`, `PUT`, `PATCH`) is retried only when it carries an idempotency key, the `X-Request-Id` header unless `idempotencyHeader` names another: without one, a write that timed out after the server applied it could be applied twice. A request with a streamed body is never retried.
+- `retryOnStatus: true` also retries 429, 502, 503 and 504 responses (`DEFAULT_RETRY_STATUSES`), or pass your own list. A `Retry-After` header sets the wait, and a response asking for longer than `maxRetryAfterMs` (60 seconds by default) is returned rather than retried. The response from the last attempt is returned as it is.
+- Once the caller's `signal` aborts, nothing is retried and the request rejects with the caller's reason, during a wait too.
+- A network failure that isn't retried, or fails on every attempt, rejects with a `NetworkError` whose message gives the reason from the `cause` chain and the number of attempts (`fetch failed (ECONNRESET: read ECONNRESET) after 4 attempts`), with the last error as its `cause`. Any other error is rethrown unchanged.
+
+`isNetworkError(error)` is true for a `NetworkError`, or an error with one in its `cause` chain, so it still works after an SDK wraps the core's errors in its own class.
+
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, scripts and the release process, and [AGENTS.md](AGENTS.md) for the rules that apply to every change.

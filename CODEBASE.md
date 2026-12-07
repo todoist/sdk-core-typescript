@@ -43,9 +43,9 @@ Compiled to ES2020, so browser bundles that don't transpile their dependencies c
 
 ## Public API surface (`package.json#exports`)
 
-| Subpath    | Provides                                                                                      |
-| ---------- | --------------------------------------------------------------------------------------------- |
-| `.` (root) | Errors, URL and query building, header merging, request ids, the fetch transport and timeouts |
+| Subpath    | Provides                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------ |
+| `.` (root) | Errors, URL and query building, header merging, request ids, the fetch transport, timeouts and retries |
 
 ## `src/` tree
 
@@ -60,6 +60,7 @@ src/
 ├─ fetch.ts               # Fetch / FetchResponse types, fromCustomFetch, readResponseBody
 ├─ timeout.ts             # withTimeout, TimeoutError
 ├─ transport.ts           # getDefaultFetch: lazy undici (proxy env, decompression), closeDefaultTransports
+├─ retry.ts               # withRetry (network failures, idempotent writes, opt-in statuses), isNetworkError
 └─ browser-bundle.test.ts # Bundles the root entry for the browser (rolldown): no undici
 ```
 
