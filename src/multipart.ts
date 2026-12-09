@@ -32,7 +32,7 @@ export type MultipartBodyOptions = {
     file: FilePart
     /** The form field the file goes in. Defaults to `file`. */
     fileField?: string
-    /** Other form fields, sent after the file with their names as given. `null` and `undefined` are left out. */
+    /** Other form fields, sent before the file with their names as given. `null` and `undefined` are left out. */
     fields?: Record<string, string | number | boolean | null | undefined>
 }
 
@@ -94,8 +94,9 @@ export function toFilePart(file: UploadFile, options: FilePartOptions = {}): Fil
 }
 
 /**
- * Lays out a `multipart/form-data` body: the file part first, then the other
- * fields.
+ * Lays out a `multipart/form-data` body: the other fields first, then the file
+ * part. A presigned S3 POST needs that order: S3 ignores any field after the
+ * file, so a policy field sent after it is missing and the upload is refused.
  *
  * The body is a `Blob`, or a stream when the file is one, rather than a
  * `FormData`. A `FormData` only holds a file that is already a `Blob`, so a
@@ -111,20 +112,19 @@ export function toFilePart(file: UploadFile, options: FilePartOptions = {}): Fil
 export function createMultipartBody(options: MultipartBodyOptions): MultipartBody {
     const { file, fileField = 'file', fields = {} } = options
     const boundary = `----sdk-core-${generateRequestId()}`
-    const head =
-        `--${boundary}\r\n` +
-        `Content-Disposition: form-data; name="${escapeName(fileField)}"; filename="${escapeName(file.name)}"\r\n` +
-        `Content-Type: ${checkedType(file.type)}\r\n\r\n`
-
-    let tail = '\r\n'
+    let head = ''
     for (const [name, value] of Object.entries(fields)) {
         if (value === null || value === undefined) continue
-        tail +=
+        head +=
             `--${boundary}\r\n` +
             `Content-Disposition: form-data; name="${escapeName(name)}"\r\n\r\n` +
             `${String(value)}\r\n`
     }
-    tail += `--${boundary}--\r\n`
+    head +=
+        `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="${escapeName(fileField)}"; filename="${escapeName(file.name)}"\r\n` +
+        `Content-Type: ${checkedType(file.type)}\r\n\r\n`
+    const tail = `\r\n--${boundary}--\r\n`
 
     const body =
         file.content instanceof Blob

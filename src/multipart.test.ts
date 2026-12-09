@@ -134,7 +134,8 @@ describe('toFilePart', () => {
 })
 
 describe('createMultipartBody', () => {
-    it('lays out the file, then the fields, with null and undefined left out', async () => {
+    // A presigned S3 POST ignores any field after the file, so the file goes last.
+    it('lays out the fields, then the file, with null and undefined left out', async () => {
         const multipart = createMultipartBody({
             file: toFilePart(new File(['hello'], 'notes.txt', { type: 'text/plain' })),
             fields: {
@@ -152,11 +153,6 @@ describe('createMultipartBody', () => {
         expect(await textOf(multipart)).toBe(
             [
                 `--${boundary}`,
-                'Content-Disposition: form-data; name="file"; filename="notes.txt"',
-                'Content-Type: text/plain',
-                '',
-                'hello',
-                `--${boundary}`,
                 'Content-Disposition: form-data; name="project_id"',
                 '',
                 '42',
@@ -168,6 +164,11 @@ describe('createMultipartBody', () => {
                 'Content-Disposition: form-data; name="is_public"',
                 '',
                 'false',
+                `--${boundary}`,
+                'Content-Disposition: form-data; name="file"; filename="notes.txt"',
+                'Content-Type: text/plain',
+                '',
+                'hello',
                 `--${boundary}--`,
                 '',
             ].join('\r\n'),
