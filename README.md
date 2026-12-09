@@ -179,7 +179,7 @@ A response with an error status rejects with an `ApiRequestError` whose `respons
 - `type`: `contentType`, else the `Blob`'s type, else one inferred from the name's extension, else `application/octet-stream`. It goes into a part header, so a type that isn't printable ASCII is rejected with an `ArgumentError`.
 - `size` in bytes, or `undefined` for a stream.
 
-`createMultipartBody({ file, fileField, fields })` lays out a `multipart/form-data` body: the file in `fileField` (`file` by default), then `fields`, leaving out `null` and `undefined` values. Field names are sent as given rather than key-cased. Pass it as a request's `body`, which sends it with its own `Content-Type`:
+`createMultipartBody({ file, fileField, fields })` lays out a `multipart/form-data` body: `fields` first, leaving out `null` and `undefined` values, then the file in `fileField` (`file` by default). The file goes last because a presigned S3 POST ignores any field after it. Field names are sent as given rather than key-cased. Pass it as a request's `body`, which sends it with its own `Content-Type`:
 
 ```ts
 const attachment = await client.request({
